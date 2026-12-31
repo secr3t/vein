@@ -1,0 +1,62 @@
+module vein.plugins.fs
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+pub struct FsPlugin {}
+
+impl FsPlugin {
+    pub fn init() -> FsPlugin {
+        FsPlugin {}
+    }
+}
+
+impl Plugin for FsPlugin {
+    fn name(self) -> str { "vein-plugin-fs" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:fs|read_text_file",
+                required_permission: "fs:allow-read",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(raw) { read_text_file(raw) },
+            })
+            .register(CommandMeta {
+                name: "plugin:fs|write_text_file",
+                required_permission: "fs:allow-write",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(raw) { write_text_file(raw) },
+            })
+    }
+}
+
+pub fn read_text_file(path: str) -> str
+    needs { std.sys.Fs }
+    fails { IpcError }
+{
+    std.sys.Fs.read_to_string(path)
+        ?? fail IpcError.HandlerFailed { code: "FS_READ", message: "파일을 읽을 수 없습니다: ${path}" }
+}
+
+pub fn write_text_file(payload: str) -> str
+    needs { std.sys.Fs }
+    fails { IpcError }
+{
+    let req = std.json.decode<{ path: str, contents: str }>(payload)
+        ?? fail IpcError.DeserializationFailed { message: "path, contents 필드가 필요합니다." }
+    let fd: std.os.Fd = std.sys.Fs.open(req.path, std.sys.OpenHow.Truncate)
+        ?? fail IpcError.HandlerFailed { code: "FS_OPEN", message: "파일 열기 실패" }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, req.contents)
+        ?? fail IpcError.HandlerFailed { code: "FS_WRITE", message: "파일 쓰기 실패" }
+    "true"
+}
+
+test "provide std.sys.MemFs로 플러그인 I/O 왕복 테스트" {
+    provide { std.sys.MemFs } {
+        let _ = write_text_file("{"path":"/notes/ping.txt","contents":"hello vein"}")?
+        let text = read_text_file("/notes/ping.txt")?
+        assert text == "hello vein"
+    }
+}

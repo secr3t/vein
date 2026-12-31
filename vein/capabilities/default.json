@@ -1,0 +1,23 @@
+{
+  "identifier": "default",
+  "description": "메인 및 보조 노트 윈도우의 기본 실행 권한과 파일시스템 스코프",
+  "windows": ["main", "inspector-*"],
+  "permissions": [
+    "core:window:allow-set-title",
+    "core:window:allow-create",
+    "core:event:allow-emit",
+    "core:event:allow-listen",
+    "fs:allow-read",
+    "fs:allow-write",
+    "fs:allow-list",
+    "fs:allow-delete",
+    "dialog:allow-open",
+    "notification:allow-send"
+  ],
+  "scopes": {
+    "fs": {
+      "allow": ["/notes/*", "/workspace/*"],
+      "deny": ["/etc/*", "/System/*", "/*/.env"]
+    }
+  }
+}

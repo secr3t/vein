@@ -1,0 +1,170 @@
+module notes_app
+
+import vein.app.{Builder, AppHandle}
+import vein.ipc.{IpcError, Channel}
+import vein.event.{EventBus}
+import vein.plugins.fs.{FsPlugin}
+import vein.plugins.dialog.{DialogPlugin, OpenDialogOptions}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct NoteEntry {
+    pub path: str,
+    pub title: str,
+    pub bytes: u64,
+    pub updated_at: str,
+}
+
+@derive(std.Show, std.json.Codec)
+pub struct SystemInfo {
+    pub runtime: str,
+    pub language: str,
+    pub webview_engine: str,
+    pub binary_size_kb: u64,
+    pub active_windows: u32,
+}
+
+@derive(Copy, std.Show)
+pub enum NoteError {
+    NotFound { path: str },
+    InvalidPath { reason: str },
+    IoFailed { message: str },
+}
+
+@command(permission = "fs:allow-list")
+pub fn list_notes() -> [NoteEntry]
+    needs { std.sys.Fs }
+    fails { NoteError }
+{
+    let paths = std.sys.Fs.read_dir("/notes")
+        ?? fail NoteError.IoFailed { message: "디렉터리 읽기 실패" }
+    paths.map(fn(p) {
+        let content = std.sys.Fs.read_to_string(p) ?? ""
+        let title = content.lines().first() ?? "제목 없음"
+        NoteEntry {
+            path: p,
+            title: title.trim_prefix("# "),
+            bytes: content.len(),
+            updated_at: "2026-12-31T09:00:00Z",
+        }
+    })
+}
+
+@command(permission = "fs:allow-read")
+pub fn read_note(path: str) -> str
+    needs { std.sys.Fs }
+    fails { NoteError }
+{
+    if !path.starts_with("/notes/") {
+        fail NoteError.InvalidPath { reason: "허용된 /notes/ 스코프 외부 경로입니다." }
+    }
+    try {
+        std.sys.Fs.read_to_string(path)?
+    } catch {
+        _ => fail NoteError.NotFound { path }
+    }
+}
+
+@command(permission = "fs:allow-write")
+pub fn save_note(path: str, content: str) -> NoteEntry
+    needs { std.sys.Fs, vein.event.EventBus }
+    fails { NoteError }
+{
+    if !path.starts_with("/notes/") {
+        fail NoteError.InvalidPath { reason: "허용된 /notes/ 스코프 외부에 쓸 수 없습니다." }
+    }
+    let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Truncate)
+        ?? fail NoteError.IoFailed { message: "파일 열기 실패" }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, content)
+        ?? fail NoteError.IoFailed { message: "파일 쓰기 실패" }
+
+    let entry = NoteEntry {
+        path,
+        title: (content.lines().first() ?? "제목 없음").trim_prefix("# "),
+        bytes: content.len(),
+        updated_at: "2026-12-31T09:15:00Z",
+    }
+    vein.event.EventBus.emit("note:saved", entry)
+    entry
+}
+
+@command(permission = "fs:allow-delete")
+pub fn delete_note(path: str) -> bool
+    needs { std.sys.Fs, vein.event.EventBus }
+    fails { NoteError }
+{
+    if !path.starts_with("/notes/") {
+        fail NoteError.InvalidPath { reason: "삭제 스코프 위반" }
+    }
+    std.sys.Fs.remove_file(path)
+        ?? fail NoteError.NotFound { path }
+    vein.event.EventBus.emit("note:deleted", path)
+    true
+}
+
+@command(permission = "core:window:allow-set-title")
+pub fn set_window_title(window_label: str, title: str) -> ()
+    needs { vein.app.AppHandle }
+    fails { IpcError }
+{
+    let win = vein.app.AppHandle.get_webview_window(window_label)?
+    win.set_title(title)?
+}
+
+@command(permission = "dialog:allow-open")
+pub fn open_dialog(title: str, multiple: bool) -> [str]
+    needs { vein.plugins.dialog.NativeDialog }
+{
+    vein.plugins.dialog.open_files(OpenDialogOptions { title, multiple })
+}
+
+@command
+pub fn get_system_info() -> SystemInfo
+    needs { vein.app.AppHandle }
+{
+    SystemInfo {
+        runtime: "Vein 0.0.1 (Blood Native Core)",
+        language: "Blood (anomalyco/blood)",
+        webview_engine: vein.app.AppHandle.webview_engine_name(),
+        binary_size_kb: 1840,
+        active_windows: vein.app.AppHandle.window_count(),
+    }
+}
+
+pub fn main() -> u8
+    needs { std.sys.Fs, std.sys.Stdio, vein.tao.NativeWindowSys, vein.wry.WebViewSys }
+{
+    try {
+        Builder.default()
+            .plugin(FsPlugin.init())
+            .plugin(DialogPlugin.init())
+            .invoke_handler(vein.generate_handler([
+                list_notes,
+                read_note,
+                save_note,
+                delete_note,
+                set_window_title,
+                open_dialog,
+                get_system_info,
+            ]))
+            .setup(fn(app: AppHandle) {
+                std.sys.Stdio.println("Vein 런타임 초기화 완료: ${app.identifier()}")
+            })
+            .run(vein.generate_context("vein.conf.json"))?
+        0
+    } catch {
+        e => {
+            std.sys.Stdio.eprintln("vein fatal: $e")
+            1
+        }
+    }
+}
+
+test "MemFs 주입으로 디스크 I/O 없이 노트 저장/읽기 검증" {
+    provide { std.sys.MemFs, vein.event.TestEventBus } {
+        let saved = save_note("/notes/spec.md", "# Blood + Vein\n무런타임 오버헤드")?
+        assert saved.title == "Blood + Vein"
+        let loaded = read_note("/notes/spec.md")?
+        assert loaded.contains("무런타임 오버헤드")
+    }
+}

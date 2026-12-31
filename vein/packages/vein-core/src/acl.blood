@@ -1,0 +1,86 @@
+module vein.acl
+
+import vein.ipc.{IpcError}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct FsScope {
+    pub allow: [str],
+    pub deny: [str],
+}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct Capability {
+    pub identifier: str,
+    pub windows: [str],
+    pub permissions: [str],
+    pub fs_scope: FsScope,
+}
+
+pub service AclPolicy {
+    fn verify(window_label: str, permission: str, payload_json: str) -> () fails { IpcError }
+}
+
+pub fn glob_matches(pattern: str, value: str) -> bool {
+    if pattern.ends_with("*") {
+        let prefix = pattern.trim_suffix("*")
+        value.starts_with(prefix)
+    } else {
+        pattern == value
+    }
+}
+
+pub fn check_capability(
+    caps: [Capability],
+    window_label: str,
+    permission: str,
+    target_path: str,
+) -> () fails { IpcError } {
+    let mut granted = false
+    for cap in caps {
+        let win_ok = cap.windows.any(fn(w) { glob_matches(w, window_label) })
+        if !win_ok { continue }
+
+        if cap.permissions.contains(permission) {
+            granted = true
+            if permission.starts_with("fs:") && target_path != "" {
+                for denied in cap.fs_scope.deny {
+                    if glob_matches(denied, target_path) {
+                        fail IpcError.ScopeViolation { path: target_path, rule: denied }
+                    }
+                }
+                let allowed = cap.fs_scope.allow.any(fn(a) { glob_matches(a, target_path) })
+                if !allowed {
+                    fail IpcError.ScopeViolation { path: target_path, rule: "not-in-allow-list" }
+                }
+            }
+        }
+    }
+
+    if !granted {
+        fail IpcError.PermissionDenied {
+            command: permission,
+            required: permission,
+            window_label,
+        }
+    }
+}
+
+test "deny 스코프가 allow 스코프보다 항상 우선함" {
+    let cap = Capability {
+        identifier: "default",
+        windows: ["main"],
+        permissions: ["fs:allow-read"],
+        fs_scope: FsScope {
+            allow: ["/notes/*"],
+            deny: ["/notes/.env*"],
+        },
+    }
+    let blocked = try {
+        check_capability([cap], "main", "fs:allow-read", "/notes/.env.local")?
+        false
+    } catch {
+        .ScopeViolation { .. } => true,
+        _ => false,
+    }
+    assert blocked == true
+}

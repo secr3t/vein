@@ -1,0 +1,90 @@
+module vein.tao
+
+// C ABI 경계를 안전하게 건너는 윈도우 설정 구조체 (@repr(C) + abi.C)
+@repr(C)
+@derive(abi.C, Copy, std.Eq, std.Show)
+pub struct NativeWindowDesc {
+    pub width: u32,
+    pub height: u32,
+    pub resizable: u8,
+    pub decorations: u8,
+    pub transparent: u8,
+}
+
+@derive(std.Show, std.json.Codec)
+pub struct WindowConfig {
+    pub label: str,
+    pub title: str,
+    pub width: u32,
+    pub height: u32,
+    pub resizable: bool,
+    pub decorations: bool,
+    pub transparent: bool,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct WindowHandle {
+    pub raw_id: u64,
+    pub label: str,
+}
+
+@derive(std.Show)
+pub enum WindowEvent {
+    Resized { window_id: u64, width: u32, height: u32 },
+    CloseRequested { window_id: u64 },
+    IpcMessage { window_label: str, raw_json: str },
+}
+
+// Blood extern service로 플랫폼 C 심볼(libvein_tao)을 명시적 이펙트로 캡슐화합니다.
+pub extern service NativeWindowSys {
+    fn loop_create() -> u64 = "vein_tao_loop_create"
+    fn create_window(loop_id: u64, title: str, desc: NativeWindowDesc) -> u64 = "vein_tao_window_new"
+    fn set_title(window_id: u64, title: str) -> () = "vein_tao_window_set_title"
+    fn destroy_window(window_id: u64) -> () = "vein_tao_window_destroy"
+    fn poll_next_event(loop_id: u64) -> u32 = "vein_tao_poll_event"
+}
+
+pub struct EventLoop {
+    raw_loop_id: u64,
+    windows: [WindowHandle],
+}
+
+impl EventLoop {
+    pub fn create() -> EventLoop
+        needs { NativeWindowSys }
+    {
+        EventLoop {
+            raw_loop_id: NativeWindowSys.loop_create(),
+            windows: [],
+        }
+    }
+
+    pub fn create_window(mut self, cfg: WindowConfig) -> WindowHandle
+        needs { NativeWindowSys }
+    {
+        let desc = NativeWindowDesc {
+            width: cfg.width,
+            height: cfg.height,
+            resizable: if cfg.resizable { 1 } else { 0 },
+            decorations: if cfg.decorations { 1 } else { 0 },
+            transparent: if cfg.transparent { 1 } else { 0 },
+        }
+        let id = NativeWindowSys.create_window(self.raw_loop_id, cfg.title, desc)
+        let handle = WindowHandle { raw_id: id, label: cfg.label }
+        self.windows.push(handle)
+        handle
+    }
+
+    pub fn run(self, on_event: fn(WindowEvent) -> ()) -> ()
+        needs { NativeWindowSys }
+    {
+        loop {
+            let code = NativeWindowSys.poll_next_event(self.raw_loop_id)
+            if code == 0 { break }
+            if code == 2 {
+                on_event(WindowEvent.CloseRequested { window_id: 1 })
+                break
+            }
+        }
+    }
+}

@@ -1,0 +1,108 @@
+module vein.ipc
+
+import vein.acl.{AclPolicy, AclError}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct IpcRequest {
+    pub id: u64,
+    pub window_label: str,
+    pub command: str,
+    pub payload_json: str,
+}
+
+@derive(std.Show, std.json.Codec)
+pub enum IpcResponse {
+    Ok { id: u64, data_json: str, elapsed_us: u64 },
+    Err { id: u64, error: IpcError },
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub enum IpcError {
+    CommandNotFound { command: str },
+    PermissionDenied { command: str, required: str, window_label: str },
+    ScopeViolation { path: str, rule: str },
+    DeserializationFailed { message: str },
+    HandlerFailed { code: str, message: str },
+    WindowNotFound { label: str },
+}
+
+pub struct CommandMeta {
+    pub name: str,
+    pub required_permission: str,
+    pub declared_effects: [str],
+    pub invoke_fn: fn(str) -> str fails { IpcError },
+}
+
+pub struct IpcRouter {
+    commands: std.collections.Map<str, CommandMeta>,
+}
+
+impl IpcRouter {
+    pub fn new() -> IpcRouter {
+        IpcRouter { commands: std.collections.Map.new() }
+    }
+
+    pub fn register(mut self, meta: CommandMeta) -> IpcRouter {
+        self.commands.insert(meta.name, meta)
+        self
+    }
+
+    // ACL 정책과 Blood 이펙트 경계를 통과한 요청만 네이티브 핸들러로 디스패치합니다.
+    pub fn dispatch(self, req: IpcRequest) -> IpcResponse
+        needs { vein.acl.AclPolicy, std.sys.Clock }
+    {
+        let started = std.sys.Clock.monotonic_us()
+        try {
+            let meta = self.commands.get(req.command)
+                ?? fail IpcError.CommandNotFound { command: req.command }
+
+            if meta.required_permission != "" {
+                vein.acl.AclPolicy.verify(
+                    req.window_label,
+                    meta.required_permission,
+                    req.payload_json,
+                )?
+            }
+
+            let out = (meta.invoke_fn)(req.payload_json)?
+            let elapsed = std.sys.Clock.monotonic_us() - started
+            IpcResponse.Ok { id: req.id, data_json: out, elapsed_us: elapsed }
+        } catch {
+            err => IpcResponse.Err { id: req.id, error: err }
+        }
+    }
+}
+
+// 대용량 스트리밍 응답을 위한 Tauri Channel<T> 동등 구현
+pub struct Channel<T> {
+    pub channel_id: u64,
+    pub window_label: str,
+}
+
+impl<T: std.json.Codec> Channel<T> {
+    pub fn send(self, chunk: T) -> ()
+        needs { vein.wry.WebViewSys }
+        fails { IpcError }
+    {
+        let json = std.json.encode(chunk)
+            ?? fail IpcError.HandlerFailed { code: "ENCODE", message: "직렬화 오류" }
+        let script = "window.__VEIN_INTERNALS__.dispatchChannel(${self.channel_id}, ${json});"
+        vein.wry.WebViewSys.eval_js_by_label(self.window_label, script)
+    }
+}
+
+test "미등록 커맨드 호출 시 CommandNotFound 반환" {
+    provide { vein.acl.PermissivePolicy, std.sys.FixedClock } {
+        let router = IpcRouter.new()
+        let res = router.dispatch(IpcRequest {
+            id: 1,
+            window_label: "main",
+            command: "unknown_cmd",
+            payload_json: "{}",
+        })
+        match res {
+            .Err { error: .CommandNotFound { command }, .. } => assert command == "unknown_cmd",
+            _ => assert false,
+        }
+    }
+}

@@ -1,0 +1,6 @@
+{
+  "name": "Vein — Blood 언어 기반 Tauri 호환 데스크톱 프레임워크",
+  "description": "anomalyco/blood 언어의 이펙트 시스템(needs/provide)과 extern service FFI로 구현한 Tauri 호환 데스크톱 앱 프레임워크 워크벤치 및 실시간 런타임",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

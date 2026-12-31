@@ -1,0 +1,39 @@
+module vein.macros
+
+// Blood 컴파일 타임 매크로는 Rust proc_macro의 생명주기/토큰 복잡성 없이
+// 함수 시그니처의 needs { ... } 와 fails { ... } 절을 직접 검사하여 IPC 래퍼를 생성합니다.
+@derive(std.Show)
+pub struct CommandSignature {
+    pub fn_name: str,
+    pub permission: str,
+    pub params: [(str, str)],
+    pub return_type: str,
+    pub needs_effects: [str],
+    pub fails_errors: [str],
+}
+
+pub fn expand_command_wrapper(sig: CommandSignature) -> str {
+    let args_decode = sig.params
+        .map(fn((name, ty)) { "let ${name}: ${ty} = args.${name};" })
+        .join("\n    ")
+
+    "pub fn __vein_cmd_${sig.fn_name}(raw_json: str) -> str fails { vein.ipc.IpcError } {\n"
+        + "    let args = std.json.decode(raw_json) ?? fail vein.ipc.IpcError.DeserializationFailed { message: "인자 파싱 실패" }\n"
+        + "    ${args_decode}\n"
+        + "    let result = ${sig.fn_name}(...) ?? fail vein.ipc.IpcError.HandlerFailed { code: "CMD", message: "실행 실패" }\n"
+        + "    std.json.encode(result)\n"
+        + "}"
+}
+
+test "@command 코드 생성이 함수명과 디코더를 포함함" {
+    let code = expand_command_wrapper(CommandSignature {
+        fn_name: "read_note",
+        permission: "fs:allow-read",
+        params: [("path", "str")],
+        return_type: "str",
+        needs_effects: ["std.sys.Fs"],
+        fails_errors: ["NoteError"],
+    })
+    assert code.contains("__vein_cmd_read_note")
+    assert code.contains("std.json.decode")
+}

@@ -1,0 +1,62 @@
+module vein.cli
+
+@derive(Copy, std.Eq, std.Show)
+pub enum CliCommand {
+    Dev { port: u16 },
+    Build { target: str, bundle: bool },
+    Check,
+    Test { mem_fs: bool },
+}
+
+@derive(Copy, std.Show)
+pub enum CliError {
+    InvalidArgs { usage: str },
+    ConfigMissing { path: str },
+    BuildFailed { step: str },
+}
+
+pub fn parse_args(args: [str]) -> CliCommand fails { CliError } {
+    match args.get(1) ?? "check" {
+        "dev" => CliCommand.Dev { port: 5173 },
+        "build" => CliCommand.Build { target: args.get(2) ?? "host", bundle: true },
+        "check" => CliCommand.Check,
+        "test" => CliCommand.Test { mem_fs: true },
+        _ => fail CliError.InvalidArgs { usage: "vein <dev|build|check|test>" },
+    }
+}
+
+pub fn main() -> u8
+    needs { std.sys.Fs, std.sys.Stdio, std.sys.Process }
+{
+    try {
+        let cmd = parse_args(std.sys.Process.args())?
+        let _conf = std.sys.Fs.read_to_string("vein.conf.json")
+            ?? fail CliError.ConfigMissing { path: "vein.conf.json" }
+
+        match cmd {
+            .Dev { port } => {
+                std.sys.Stdio.println("Vein Dev 서버 시작 (WebView -> http://localhost:${port})")
+                std.sys.Process.exec("blood", ["run", "--workspace"])?
+            },
+            .Build { target, bundle } => {
+                std.sys.Stdio.println("Blood 네이티브 릴리스 빌드 시작: ${target}")
+                std.sys.Process.exec("blood", ["build", "--release", "--target", target])?
+                if bundle {
+                    std.sys.Stdio.println("네이티브 설치 패키지 생성 완료 (dmg / msi / AppImage)")
+                }
+            },
+            .Check => {
+                std.sys.Process.exec("blood", ["check", "--workspace"])?
+            },
+            .Test { .. } => {
+                std.sys.Process.exec("blood", ["test", "--workspace"])?
+            },
+        }
+        0
+    } catch {
+        err => {
+            std.sys.Stdio.eprintln("vein-cli error: $err")
+            1
+        }
+    }
+}

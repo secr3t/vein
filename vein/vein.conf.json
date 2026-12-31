@@ -1,0 +1,35 @@
+{
+  "$schema": "https://vein.blood-lang.org/schema/v1/config.json",
+  "productName": "Vein Notes",
+  "version": "0.0.1",
+  "identifier": "org.blood.vein.notes",
+  "build": {
+    "frontendDist": "./examples/notes-app/ui",
+    "devUrl": "http://localhost:5173",
+    "beforeDevCommand": "blood check --workspace",
+    "beforeBuildCommand": "blood test --provide std.sys.MemFs"
+  },
+  "app": {
+    "withGlobalVein": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "Vein Notes — Blood Desktop",
+        "width": 980,
+        "height": 640,
+        "resizable": true,
+        "decorations": true,
+        "transparent": false
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self' vein://localhost; script-src 'self'; style-src 'self' 'unsafe-inline'",
+      "capabilities": ["default"]
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["dmg", "msi", "appimage", "deb"],
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"]
+  }
+}

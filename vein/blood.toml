@@ -1,0 +1,22 @@
+[workspace]
+name = "vein"
+version = "0.0.1"
+edition = "2026"
+members = [
+  "packages/vein-tao",
+  "packages/vein-wry",
+  "packages/vein-macros",
+  "packages/vein-core",
+  "packages/vein-plugins",
+  "packages/vein-cli",
+  "examples/notes-app",
+]
+
+[permissions]
+# Blood 컴파일러는 extern service FFI 사용 패키지를 매니페스트에 명시하도록 요구합니다.
+ffi = ["packages/vein-tao", "packages/vein-wry", "packages/vein-plugins"]
+
+[profile.release]
+opt_level = 3
+lto = "thin"
+strip = true

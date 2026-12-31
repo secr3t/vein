@@ -1,0 +1,113 @@
+module vein.app
+
+import vein.tao.{EventLoop, WindowConfig, WindowEvent, WindowHandle}
+import vein.wry.{WebView, WebViewConfig}
+import vein.ipc.{IpcRouter, IpcError, IpcRequest}
+import vein.acl.{Capability}
+
+pub trait Plugin {
+    fn name(self) -> str
+    fn register_commands(self, router: IpcRouter) -> IpcRouter
+}
+
+@derive(std.Show, std.json.Codec)
+pub struct AppContext {
+    pub product_name: str,
+    pub identifier: str,
+    pub version: str,
+    pub csp: str,
+    pub windows: [WindowConfig],
+    pub capabilities: [Capability],
+}
+
+pub service AppHandle {
+    fn identifier() -> str
+    fn webview_engine_name() -> str
+    fn window_count() -> u32
+    fn get_webview_window(label: str) -> WebviewWindow fails { IpcError }
+    fn create_window(cfg: WindowConfig) -> WebviewWindow fails { IpcError }
+}
+
+pub struct WebviewWindow {
+    pub label: str,
+    pub native_window: WindowHandle,
+    pub webview: WebView,
+}
+
+impl WebviewWindow {
+    pub fn set_title(self, title: str) -> ()
+        needs { vein.tao.NativeWindowSys }
+        fails { IpcError }
+    {
+        vein.tao.NativeWindowSys.set_title(self.native_window.raw_id, title)
+    }
+
+    pub fn eval(self, js: str) -> ()
+        needs { vein.wry.WebViewSys }
+    {
+        vein.wry.WebViewSys.eval_js(self.webview.raw_id, js)
+    }
+}
+
+pub struct Builder {
+    router: IpcRouter,
+    plugins: [str],
+    setup_hook: fn(AppHandle) -> (),
+}
+
+impl Builder {
+    pub fn default() -> Builder {
+        Builder {
+            router: IpcRouter.new(),
+            plugins: [],
+            setup_hook: fn(_) {},
+        }
+    }
+
+    pub fn plugin<P: Plugin>(mut self, p: P) -> Builder {
+        self.plugins.push(p.name())
+        self.router = p.register_commands(self.router)
+        self
+    }
+
+    pub fn invoke_handler(mut self, router: IpcRouter) -> Builder {
+        self.router = router
+        self
+    }
+
+    pub fn setup(mut self, hook: fn(AppHandle) -> ()) -> Builder {
+        self.setup_hook = hook
+        self
+    }
+
+    pub fn run(self, ctx: AppContext) -> ()
+        needs { vein.tao.NativeWindowSys, vein.wry.WebViewSys, vein.acl.AclPolicy }
+        fails { IpcError }
+    {
+        let mut event_loop = EventLoop.create()
+        for win_cfg in ctx.windows {
+            let win_handle = event_loop.create_window(win_cfg)
+            let _wv = WebView.attach(win_handle, WebViewConfig {
+                label: win_cfg.label,
+                protocol_scheme: "vein",
+                csp: ctx.csp,
+                entry_url: "vein://localhost/index.html",
+            })
+        }
+
+        event_loop.run(fn(ev: WindowEvent) {
+            match ev {
+                .IpcMessage { window_label, raw_json } => {
+                    let req = std.json.decode<IpcRequest>(raw_json) ?? return
+                    let resp = self.router.dispatch(req)
+                    let callback = "window.__VEIN_INTERNALS__.resolveIpc(${std.json.encode(resp)});"
+                    vein.wry.WebViewSys.eval_js_by_label(window_label, callback)
+                },
+                .CloseRequested { window_id } => {
+                    vein.tao.NativeWindowSys.destroy_window(window_id)
+                },
+                .Resized { .. } => {},
+            }
+        })
+    }
+}

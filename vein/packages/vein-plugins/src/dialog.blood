@@ -1,0 +1,45 @@
+module vein.plugins.dialog
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct OpenDialogOptions {
+    pub title: str,
+    pub multiple: bool,
+}
+
+pub extern service NativeDialog {
+    fn show_open_panel(title: str, multiple: u8) -> str = "vein_dialog_open"
+    fn send_notification(title: str, body: str) -> u8 = "vein_notify_send"
+}
+
+pub struct DialogPlugin {}
+
+impl DialogPlugin {
+    pub fn init() -> DialogPlugin { DialogPlugin {} }
+}
+
+impl Plugin for DialogPlugin {
+    fn name(self) -> str { "vein-plugin-dialog" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:dialog|open",
+            required_permission: "dialog:allow-open",
+            declared_effects: ["vein.plugins.dialog.NativeDialog"],
+            invoke_fn: fn(raw) {
+                let opts = std.json.decode<OpenDialogOptions>(raw)
+                    ?? OpenDialogOptions { title: "파일 선택", multiple: false }
+                std.json.encode(open_files(opts))
+            },
+        })
+    }
+}
+
+pub fn open_files(opts: OpenDialogOptions) -> [str]
+    needs { NativeDialog }
+{
+    let joined = NativeDialog.show_open_panel(opts.title, if opts.multiple { 1 } else { 0 })
+    if joined == "" { [] } else { joined.split("\n") }
+}
