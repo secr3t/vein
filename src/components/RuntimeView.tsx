@@ -31,10 +31,12 @@ interface RuntimeViewProps {
   onTogglePermission: (permission: string) => void;
 }
 
-const ENGINES: WebViewEngine[] = [
-  'WKWebView (macOS)',
-  'WebView2 (Windows)',
-  'WebKitGTK (Linux)',
+const ENGINES: Array<{ id: WebViewEngine; shortLabel: string }> = [
+  { id: 'WKWebView (macOS)', shortLabel: 'macOS' },
+  { id: 'WebView2 (Windows)', shortLabel: 'Windows' },
+  { id: 'WebKitGTK (Linux)', shortLabel: 'Linux' },
+  { id: 'WKWebView (iOS)', shortLabel: 'iOS' },
+  { id: 'Android WebView', shortLabel: 'Android' },
 ];
 
 const MANAGED_PERMISSIONS: Array<{ id: string; label: string; scopeNote: string }> = [
@@ -42,9 +44,19 @@ const MANAGED_PERMISSIONS: Array<{ id: string; label: string; scopeNote: string 
   { id: 'fs:allow-read', label: 'fs:allow-read', scopeNote: '스코프 내 파일 읽기' },
   { id: 'fs:allow-write', label: 'fs:allow-write', scopeNote: '스코프 내 파일 쓰기' },
   { id: 'fs:allow-delete', label: 'fs:allow-delete', scopeNote: '스코프 내 파일 삭제' },
+  { id: 'core:channel:allow-stream', label: 'core:channel:allow-stream', scopeNote: 'Channel<T> 스트리밍 전송' },
+  { id: 'core:tray:allow-action', label: 'core:tray:allow-action', scopeNote: '시스템 트레이 메뉴 (데스크톱 전용)' },
   { id: 'core:window:allow-set-title', label: 'core:window:allow-set-title', scopeNote: '윈도우 제목 변경' },
   { id: 'core:window:allow-create', label: 'core:window:allow-create', scopeNote: '보조 윈도우 생성' },
   { id: 'dialog:allow-open', label: 'dialog:allow-open', scopeNote: '네이티브 파일 선택창' },
+  { id: 'notification:allow-send', label: 'notification:allow-send', scopeNote: 'OS 네이티브 알림 발송' },
+  { id: 'updater:default', label: 'updater:default', scopeNote: '자동 업데이터 및 Ed25519 서명 검증' },
+  { id: 'deep-link:default', label: 'deep-link:default', scopeNote: '딥링크 URI(vein-notes://) 처리' },
+  { id: 'global-shortcut:allow-register', label: 'global-shortcut:allow-register', scopeNote: '전역 단축키 등록 (데스크톱 전용)' },
+  { id: 'clipboard-manager:allow-read-text', label: 'clipboard-manager:allow-read-text', scopeNote: '클립보드 텍스트 읽기' },
+  { id: 'clipboard-manager:allow-write-text', label: 'clipboard-manager:allow-write-text', scopeNote: '클립보드 텍스트 쓰기' },
+  { id: 'store:default', label: 'store:default', scopeNote: '로컬 KV Store(/store/settings.json)' },
+  { id: 'http:default', label: 'http:default', scopeNote: 'URL 스코프 제한 HTTP 클라이언트' },
   { id: 'core:event:allow-emit', label: 'core:event:allow-emit', scopeNote: '멀티 윈도우 이벤트 송신' },
 ];
 
@@ -82,9 +94,21 @@ export function RuntimeView({
       'read_note',
       'save_note',
       'delete_note',
+      'stream_export_notes',
+      'trigger_tray_action',
       'get_system_info',
       'set_window_title',
       'open_dialog',
+      'plugin:updater|check',
+      'plugin:updater|download_and_install',
+      'plugin:deep-link|open',
+      'plugin:global-shortcut|register',
+      'plugin:clipboard-manager|read_text',
+      'plugin:clipboard-manager|write_text',
+      'plugin:notification|send',
+      'plugin:store|get',
+      'plugin:store|set',
+      'plugin:http|fetch',
     ]);
     for (const cmd of report.commands) {
       names.add(cmd.name);
@@ -98,6 +122,11 @@ export function RuntimeView({
 
   const mainWindow = runtime.windows.find((w) => w.label === 'main') ?? runtime.windows[0];
   const secondaryWindows = runtime.windows.filter((w) => w.label !== 'main');
+  const isMobileEngine =
+    runtime.engine === 'WKWebView (iOS)' || runtime.engine === 'Android WebView';
+  const activeCapabilityFile = isMobileEngine
+    ? 'capabilities/mobile.json'
+    : 'capabilities/default.json';
   const enabledPermissions = new Set(report.capabilityConfig?.permissions ?? []);
 
   const handleOpenNote = (path: string) => {
@@ -214,6 +243,46 @@ export function RuntimeView({
     }
   };
 
+  const handleStreamExport = () => {
+    const res = onInvoke('main', 'stream_export_notes', {});
+    if (res.ok) {
+      const payload = res.data as {
+        streamed_chunks: Array<{ percent: number; stage: string }>;
+        exported_count: number;
+      };
+      const flow = payload.streamed_chunks.map((c) => `${c.percent}% ${c.stage}`).join(' -> ');
+      setWebviewBanner({
+        kind: 'ok',
+        text: `Channel<ExportProgress> 스트리밍 완료 (${payload.exported_count}개 노트): ${flow}`,
+      });
+    } else {
+      setWebviewBanner({
+        kind: 'error',
+        text: res.error?.message ?? 'Channel 스트리밍 권한이 거부되었습니다.',
+      });
+    }
+  };
+
+  const handleTrayAction = (actionId: 'new_note' | 'open_inspector') => {
+    const res = onInvoke('main', 'trigger_tray_action', { action_id: actionId });
+    if (res.ok) {
+      if (actionId === 'new_note') {
+        handleCreateNewDraft();
+      } else {
+        handleSpawnWindow();
+      }
+      setWebviewBanner({
+        kind: 'ok',
+        text: `시스템 트레이 메뉴 실행됨 (tray:menu -> ${actionId})`,
+      });
+    } else {
+      setWebviewBanner({
+        kind: 'error',
+        text: res.error?.message ?? '시스템 트레이 권한이 거부되었습니다.',
+      });
+    }
+  };
+
   const handleSelectPlayCommand = (cmd: string) => {
     setPlayCommand(cmd);
     const defaults: Record<string, string> = {
@@ -221,9 +290,21 @@ export function RuntimeView({
       read_note: '{\n  "path": "/notes/welcome.md"\n}',
       save_note: '{\n  "path": "/notes/ipc-demo.md",\n  "content": "# IPC 직접 호출\\n생성된 문서"\n}',
       delete_note: '{\n  "path": "/notes/ipc-demo.md"\n}',
+      stream_export_notes: '{}',
+      trigger_tray_action: '{\n  "action_id": "new_note"\n}',
       set_window_title: '{\n  "window_label": "main",\n  "title": "Blood Native Window"\n}',
       open_dialog: '{\n  "title": "파일 선택",\n  "multiple": true\n}',
       get_system_info: '{}',
+      'plugin:updater|check': '{}',
+      'plugin:updater|download_and_install': '{\n  "version": "0.0.2",\n  "signature": "RWQ1VeinEd25519VerifiedSignaturePayload"\n}',
+      'plugin:deep-link|open': '{\n  "url": "vein-notes://open/welcome"\n}',
+      'plugin:global-shortcut|register': '{\n  "accelerator": "CommandOrControl+Shift+K"\n}',
+      'plugin:clipboard-manager|read_text': '{}',
+      'plugin:clipboard-manager|write_text': '{\n  "text": "Vein Blood Tauri v2"\n}',
+      'plugin:notification|send': '{\n  "title": "Vein 알림",\n  "body": "Blood 네이티브 알림 테스트"\n}',
+      'plugin:store|get': '{\n  "key": "theme"\n}',
+      'plugin:store|set': '{\n  "key": "theme",\n  "value": "slate"\n}',
+      'plugin:http|fetch': '{\n  "url": "https://api.github.com/repos/anomalyco/blood",\n  "method": "GET"\n}',
     };
     setPlayPayload(defaults[cmd] ?? '{}');
   };
@@ -254,19 +335,19 @@ export function RuntimeView({
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
-          <div className="inline-flex items-center p-0.5 bg-slate-200/70 rounded-lg">
+          <div className="inline-flex flex-wrap items-center p-0.5 bg-slate-200/70 rounded-lg">
             {ENGINES.map((eng) => (
               <button
-                key={eng}
+                key={eng.id}
                 type="button"
-                onClick={() => onChangeEngine(eng)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
-                  runtime.engine === eng
+                onClick={() => onChangeEngine(eng.id)}
+                className={`px-2.5 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                  runtime.engine === eng.id
                     ? 'bg-white text-slate-900 shadow-xs'
                     : 'text-slate-600 hover:text-slate-900'
                 }`}
               >
-                {eng.split(' ')[0]}
+                {eng.shortLabel}
               </button>
             ))}
           </div>
@@ -317,7 +398,7 @@ export function RuntimeView({
                 </span>
               </div>
               <div className="flex items-center gap-2 shrink-0 text-xs font-mono text-slate-500 tabular-nums">
-                <span>label: {mainWindow.label}</span>
+                <span>ACL: {activeCapabilityFile}</span>
                 <span aria-hidden="true">·</span>
                 <span>활성 창 {runtime.windows.length}개</span>
               </div>
@@ -341,6 +422,20 @@ export function RuntimeView({
                 >
                   <FolderOpen className="w-3.5 h-3.5" aria-hidden="true" />
                   <span>대화상자 열기</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleStreamExport}
+                  className="px-3 py-1.5 text-xs font-medium text-red-800 bg-red-50/70 border border-red-200 hover:bg-red-100/70 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  Channel 스트림 내보내기
+                </button>
+                <button
+                  type="button"
+                  onClick={() => handleTrayAction('new_note')}
+                  className="px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-md transition-colors whitespace-nowrap cursor-pointer"
+                >
+                  트레이: 새 노트
                 </button>
                 <button
                   type="button"
@@ -712,8 +807,15 @@ export function RuntimeView({
 
           {inspectorTab === 'acl' && (
             <div className="max-h-[680px] overflow-y-auto divide-y divide-slate-100">
-              <div className="px-4 py-2.5 text-xs text-slate-600 bg-slate-50/50">
-                토글 변경은 <span className="font-mono">capabilities/default.json</span>과 런타임 ACL에 즉시 반영됩니다.
+              <div className="px-4 py-2.5 text-xs text-slate-600 bg-slate-50/50 space-y-1">
+                <div>
+                  토글 변경은 <span className="font-mono">capabilities/default.json</span>에 즉시 반영됩니다.
+                </div>
+                {isMobileEngine && (
+                  <div className="text-red-700 font-medium">
+                    현재 모바일 엔진({runtime.engine})은 <span className="font-mono">capabilities/mobile.json</span> 샌드박스를 적용 중이며 데스크톱 전용 트레이/멀티윈도우 권한이 자동 차단됩니다.
+                  </div>
+                )}
               </div>
               {MANAGED_PERMISSIONS.map((perm) => {
                 const enabled = enabledPermissions.has(perm.id);

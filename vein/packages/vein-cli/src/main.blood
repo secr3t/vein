@@ -3,25 +3,62 @@ module vein.cli
 @derive(Copy, std.Eq, std.Show)
 pub enum CliCommand {
     Dev { port: u16 },
-    Build { target: str, bundle: bool },
+    Build { target_triple: str, runner: str, bundles: str },
+    AddCommand { name: str, permission: str },
+    AddPlugin { name: str },
     Check,
-    Test { mem_fs: bool },
+    Test,
 }
 
 @derive(Copy, std.Show)
 pub enum CliError {
     InvalidArgs { usage: str },
+    UnsupportedTarget { target: str },
     ConfigMissing { path: str },
     BuildFailed { step: str },
+}
+
+// 약식 타깃 이름을 Blood LLVM 공식 타깃 트리플로 정규화합니다.
+pub fn resolve_target_triple(raw: str) -> str fails { CliError } {
+    match raw {
+        "macos-arm64" => "aarch64-apple-macos",
+        "aarch64-apple-macos" => "aarch64-apple-macos",
+        "macos-x64" => "x86_64-apple-macos",
+        "x86_64-apple-macos" => "x86_64-apple-macos",
+        "windows-x64" => "x86_64-pc-windows-msvc",
+        "x86_64-pc-windows-msvc" => "x86_64-pc-windows-msvc",
+        "linux-x64" => "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu" => "x86_64-unknown-linux-gnu",
+        "ios-arm64" => "aarch64-apple-ios",
+        "aarch64-apple-ios" => "aarch64-apple-ios",
+        "android-arm64" => "aarch64-linux-android",
+        "aarch64-linux-android" => "aarch64-linux-android",
+        _ => fail CliError.UnsupportedTarget { target: raw },
+    }
 }
 
 pub fn parse_args(args: [str]) -> CliCommand fails { CliError } {
     match args.get(1) ?? "check" {
         "dev" => CliCommand.Dev { port: 5173 },
-        "build" => CliCommand.Build { target: args.get(2) ?? "host", bundle: true },
+        "build" => {
+            let triple = resolve_target_triple(args.get(2) ?? "aarch64-apple-macos")?
+            let runner = args.get(3) ?? "native"
+            let bundles = args.get(4) ?? "all"
+            CliCommand.Build { target_triple: triple, runner, bundles }
+        },
+        "add" => {
+            let kind = args.get(2) ?? "command"
+            let name = args.get(3) ?? "custom_action"
+            if kind == "plugin" {
+                CliCommand.AddPlugin { name }
+            } else {
+                let perm = args.get(4) ?? "app:allow-${name}"
+                CliCommand.AddCommand { name, permission: perm }
+            }
+        },
         "check" => CliCommand.Check,
-        "test" => CliCommand.Test { mem_fs: true },
-        _ => fail CliError.InvalidArgs { usage: "vein <dev|build|check|test>" },
+        "test" => CliCommand.Test,
+        _ => fail CliError.InvalidArgs { usage: "vein <dev|build|add|check|test>" },
     }
 }
 
@@ -35,20 +72,27 @@ pub fn main() -> u8
 
         match cmd {
             .Dev { port } => {
-                std.sys.Stdio.println("Vein Dev 서버 시작 (WebView -> http://localhost:${port})")
+                std.sys.Stdio.println("Vein v2 Dev 서버 시작 (WebView -> http://localhost:${port})")
                 std.sys.Process.exec("blood", ["run", "--workspace"])?
             },
-            .Build { target, bundle } => {
-                std.sys.Stdio.println("Blood 네이티브 릴리스 빌드 시작: ${target}")
-                std.sys.Process.exec("blood", ["build", "--release", "--target", target])?
-                if bundle {
-                    std.sys.Stdio.println("네이티브 설치 패키지 생성 완료 (dmg / msi / AppImage)")
+            .Build { target_triple, runner, bundles } => {
+                std.sys.Stdio.println("Blood LLVM 타깃 빌드: ${target_triple} (runner=${runner}, bundles=${bundles})")
+                if runner == "xwin" {
+                    std.sys.Process.exec("xwin", ["--accept-license", "splat", "--output", ".xwin"])?
                 }
+                std.sys.Process.exec("blood", ["build", "--release", "--target", target_triple])?
+                std.sys.Stdio.println("Tauri v2 번들 생성 완료 (${bundles})")
+            },
+            .AddCommand { name, permission } => {
+                std.sys.Stdio.println("스캐폴딩 생성: @command(${permission}) pub fn ${name}(...)")
+            },
+            .AddPlugin { name } => {
+                std.sys.Stdio.println("스캐폴딩 생성: packages/vein-plugins/src/${name}.blood")
             },
             .Check => {
                 std.sys.Process.exec("blood", ["check", "--workspace"])?
             },
-            .Test { .. } => {
+            .Test => {
                 std.sys.Process.exec("blood", ["test", "--workspace"])?
             },
         }
@@ -59,4 +103,10 @@ pub fn main() -> u8
             1
         }
     }
+}
+
+test "표준 Blood LLVM 타깃 트리플 정규화 검증" {
+    assert resolve_target_triple("macos-arm64")? == "aarch64-apple-macos"
+    assert resolve_target_triple("windows-x64")? == "x86_64-pc-windows-msvc"
+    assert resolve_target_triple("linux-x64")? == "x86_64-unknown-linux-gnu"
 }

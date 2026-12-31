@@ -2,12 +2,19 @@ module vein.ipc
 
 import vein.acl.{AclPolicy, AclError}
 
+@derive(std.Show)
+pub enum IpcBody {
+    Json { text: str },
+    RawBytes { bytes: [u8] },
+}
+
 @derive(Copy, std.Eq, std.Show, std.json.Codec)
 pub struct IpcRequest {
     pub id: u64,
     pub window_label: str,
     pub command: str,
     pub payload_json: str,
+    pub is_raw_binary: bool,
 }
 
 @derive(std.Show, std.json.Codec)
@@ -73,7 +80,7 @@ impl IpcRouter {
     }
 }
 
-// 대용량 스트리밍 응답을 위한 Tauri Channel<T> 동등 구현
+// 대용량 스트리밍 응답을 위한 Tauri v2 Channel<T> 동등 구현
 pub struct Channel<T> {
     pub channel_id: u64,
     pub window_label: str,
@@ -99,6 +106,7 @@ test "미등록 커맨드 호출 시 CommandNotFound 반환" {
             window_label: "main",
             command: "unknown_cmd",
             payload_json: "{}",
+            is_raw_binary: false,
         })
         match res {
             .Err { error: .CommandNotFound { command }, .. } => assert command == "unknown_cmd",

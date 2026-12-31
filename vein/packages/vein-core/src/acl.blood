@@ -11,6 +11,7 @@ pub struct FsScope {
 @derive(std.Eq, std.Show, std.json.Codec)
 pub struct Capability {
     pub identifier: str,
+    pub platforms: [str],
     pub windows: [str],
     pub permissions: [str],
     pub fs_scope: FsScope,
@@ -31,12 +32,16 @@ pub fn glob_matches(pattern: str, value: str) -> bool {
 
 pub fn check_capability(
     caps: [Capability],
+    platform: str,
     window_label: str,
     permission: str,
     target_path: str,
 ) -> () fails { IpcError } {
     let mut granted = false
     for cap in caps {
+        let plat_ok = cap.platforms.len() == 0 || cap.platforms.contains(platform)
+        if !plat_ok { continue }
+
         let win_ok = cap.windows.any(fn(w) { glob_matches(w, window_label) })
         if !win_ok { continue }
 
@@ -68,6 +73,7 @@ pub fn check_capability(
 test "deny 스코프가 allow 스코프보다 항상 우선함" {
     let cap = Capability {
         identifier: "default",
+        platforms: ["macOS", "windows", "linux"],
         windows: ["main"],
         permissions: ["fs:allow-read"],
         fs_scope: FsScope {
@@ -76,7 +82,7 @@ test "deny 스코프가 allow 스코프보다 항상 우선함" {
         },
     }
     let blocked = try {
-        check_capability([cap], "main", "fs:allow-read", "/notes/.env.local")?
+        check_capability([cap], "macOS", "main", "fs:allow-read", "/notes/.env.local")?
         false
     } catch {
         .ScopeViolation { .. } => true,

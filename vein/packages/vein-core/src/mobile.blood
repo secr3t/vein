@@ -1,0 +1,34 @@
+module vein.mobile
+
+import vein.ipc.{IpcError}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub enum MobilePlatform {
+    IOS { min_version: str },
+    Android { min_sdk: u32 },
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct SafeAreaInsets {
+    pub top: u32,
+    pub bottom: u32,
+    pub left: u32,
+    pub right: u32,
+}
+
+pub service MobilePluginBridge {
+    fn platform() -> MobilePlatform
+    fn safe_area_insets() -> SafeAreaInsets
+    fn invoke_native_plugin(plugin_name: str, method: str, payload_json: str) -> str fails { IpcError }
+}
+
+pub fn dispatch_mobile_plugin(
+    plugin_name: str,
+    method: str,
+    payload_json: str,
+) -> str
+    needs { MobilePluginBridge }
+    fails { IpcError }
+{
+    MobilePluginBridge.invoke_native_plugin(plugin_name, method, payload_json)?
+}

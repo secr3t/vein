@@ -1,0 +1,111 @@
+module vein.plugins.store_http
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct HttpRequest {
+    pub url: str,
+    pub method: str,
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct HttpResponse {
+    pub status: u16,
+    pub url: str,
+    pub body: str,
+}
+
+pub struct StorePlugin {
+    pub store_path: str,
+}
+
+impl StorePlugin {
+    pub fn init(store_path: str) -> StorePlugin {
+        StorePlugin { store_path }
+    }
+}
+
+impl Plugin for StorePlugin {
+    fn name(self) -> str { "vein-plugin-store" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:store|get",
+                required_permission: "store:default",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ key: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "key 필드가 필요합니다." }
+                    store_get(self.store_path, req.key)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:store|set",
+                required_permission: "store:default",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ key: str, value: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "key, value 필드가 필요합니다." }
+                    store_set(self.store_path, req.key, req.value)
+                },
+            })
+    }
+}
+
+pub fn store_get(store_path: str, key: str) -> str
+    needs { std.sys.Fs }
+    fails { IpcError }
+{
+    let raw = std.sys.Fs.read_to_string(store_path) ?? "{}"
+    let map = std.json.decode<std.collections.Map<str, str>>(raw) ?? std.collections.Map.new()
+    std.json.encode(map.get(key) ?? "")
+}
+
+pub fn store_set(store_path: str, key: str, value: str) -> str
+    needs { std.sys.Fs }
+    fails { IpcError }
+{
+    let raw = std.sys.Fs.read_to_string(store_path) ?? "{}"
+    let mut map = std.json.decode<std.collections.Map<str, str>>(raw) ?? std.collections.Map.new()
+    map.insert(key, value)
+    let fd: std.os.Fd = std.sys.Fs.open(store_path, std.sys.OpenHow.Truncate)
+        ?? fail IpcError.HandlerFailed { code: "STORE_WRITE", message: "스토어 파일 열기 실패" }
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, std.json.encode(map))
+        ?? fail IpcError.HandlerFailed { code: "STORE_WRITE", message: "스토어 저장 실패" }
+    "true"
+}
+
+pub struct HttpPlugin {}
+impl HttpPlugin {
+    pub fn init() -> HttpPlugin { HttpPlugin {} }
+}
+
+impl Plugin for HttpPlugin {
+    fn name(self) -> str { "vein-plugin-http" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:http|fetch",
+            required_permission: "http:default",
+            declared_effects: ["std.net.Http", "vein.acl.AclPolicy"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<HttpRequest>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "url, method 필드가 필요합니다." }
+                let body = std.net.Http.request(req.method, req.url)
+                    ?? fail IpcError.HandlerFailed { code: "HTTP_ERR", message: "HTTP 요청 실패" }
+                std.json.encode(HttpResponse { status: 200, url: req.url, body })
+            },
+        })
+    }
+}
+
+test "MemFs 주입으로 KV Store 저장/조회 왕복 검증" {
+    provide { std.sys.MemFs } {
+        let _ = store_set("/store/settings.json", "theme", "light")?
+        let value = store_get("/store/settings.json", "theme")?
+        assert value.contains("light")
+    }
+}

@@ -23,7 +23,6 @@ pub struct WebView {
     pub label: str,
 }
 
-// OS 내장 WebView 엔진(macOS WKWebView, Windows WebView2, Linux WebKitGTK) 바인딩
 pub extern service WebViewSys {
     fn attach_webview(window_id: u64, entry_url: str, csp: str) -> u64 = "vein_wry_attach"
     fn register_protocol(webview_id: u64, scheme: str) -> () = "vein_wry_register_protocol"
@@ -32,7 +31,6 @@ pub extern service WebViewSys {
     fn eval_js_all(script: str) -> () = "vein_wry_eval_js_all"
 }
 
-// WebView 측에서 window.ipc.postMessage()를 호출하면 C 브릿지가 이 함수를 실행합니다.
 @export("vein_wry_on_ipc_from_guest")
 pub fn on_ipc_from_guest(window_label_ptr: u64, payload_len: u64) -> u64 {
     if payload_len == 0 { 0 } else { window_label_ptr }
@@ -44,7 +42,6 @@ impl WebView {
     {
         let id = WebViewSys.attach_webview(window.raw_id, cfg.entry_url, cfg.csp)
         WebViewSys.register_protocol(id, cfg.protocol_scheme)
-        // 게스트 페이지 로드 전에 __VEIN_INTERNALS__ 브릿지 스크립트를 주입합니다.
         WebViewSys.eval_js(id, "window.__VEIN_IPC_READY__ = true;")
         WebView { raw_id: id, label: cfg.label }
     }

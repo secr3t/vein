@@ -1,0 +1,61 @@
+name: "Vein v2 Cross-Platform Release"
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+jobs:
+  build-native-matrix:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: macos-latest
+            target: aarch64-apple-macos
+            bundles: "dmg,app"
+          - platform: macos-latest
+            target: x86_64-apple-macos
+            bundles: "dmg,app"
+          - platform: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: "appimage,deb"
+          - platform: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: "msi,nsis"
+
+    runs-on: ${{ matrix.platform }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Linux GTK3 & WebKitGTK 4.1
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev patchelf cmake clang
+
+      - name: Build libvein_native C ABI bridge
+        run: |
+          cmake -S vein/native -B vein/native/build -DCMAKE_BUILD_TYPE=Release
+          cmake --build vein/native/build --config Release
+
+      - name: Build Vein Blood Core & Bundle (${{ matrix.target }})
+        working-directory: vein
+        run: |
+          blood check --workspace
+          blood test --workspace
+          blood run -p vein-cli -- build --target ${{ matrix.target }} --bundles ${{ matrix.bundles }}
+
+  cross-windows-nsis-from-linux:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install LLVM/LLD, NSIS and xwin SDK cache
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y nsis lld llvm clang
+      - name: Cross-compile Windows NSIS installer from Linux (Tauri v2 xwin parity)
+        working-directory: vein
+        run: |
+          blood run -p vein-cli -- build --runner xwin --target x86_64-pc-windows-msvc --bundles nsis

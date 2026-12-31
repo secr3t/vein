@@ -38,10 +38,18 @@ export interface ParsedTestBlock {
 export interface CapabilityConfig {
   identifier: string;
   description?: string;
+  platforms?: string[];
   windows: string[];
   permissions: string[];
+  remote?: {
+    urls: string[];
+  };
   scopes?: {
     fs?: {
+      allow: string[];
+      deny: string[];
+    };
+    http?: {
       allow: string[];
       deny: string[];
     };
@@ -69,8 +77,14 @@ export interface VeinAppConfig {
   };
   bundle?: {
     active?: boolean;
-    targets?: string[];
+    targets?: string | string[];
   };
+}
+
+export interface NativeAbiCoverage {
+  totalSymbols: number;
+  verifiedSymbols: number;
+  missingByPlatform: Array<{ symbol: string; platform: string }>;
 }
 
 export interface AnalysisReport {
@@ -79,7 +93,9 @@ export interface AnalysisReport {
   externServices: ParsedExternService[];
   testBlocks: ParsedTestBlock[];
   capabilityConfig: CapabilityConfig | null;
+  mobileCapabilityConfig: CapabilityConfig | null;
   appConfig: VeinAppConfig | null;
+  nativeAbiCoverage: NativeAbiCoverage;
   checkedFiles: number;
   errorCount: number;
   warningCount: number;
@@ -179,6 +195,7 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
   const testBlocks: ParsedTestBlock[] = [];
 
   let capabilityConfig: CapabilityConfig | null = null;
+  let mobileCapabilityConfig: CapabilityConfig | null = null;
   let appConfig: VeinAppConfig | null = null;
 
   // 1. Validate vein.conf.json
@@ -217,7 +234,7 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
     }
   }
 
-  // 2. Validate capabilities/default.json
+  // 2. Validate capabilities/default.json & capabilities/mobile.json
   const capRaw = files['capabilities/default.json'];
   if (!capRaw) {
     diagnostics.push({
@@ -253,6 +270,22 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
     }
   }
 
+  const mobileCapRaw = files['capabilities/mobile.json'];
+  if (mobileCapRaw) {
+    try {
+      mobileCapabilityConfig = JSON.parse(mobileCapRaw) as CapabilityConfig;
+    } catch (err) {
+      diagnostics.push({
+        id: 'mobile-cap-json',
+        filePath: 'capabilities/mobile.json',
+        line: 1,
+        severity: 'error',
+        code: 'E0213',
+        message: `capabilities/mobile.json JSON 파싱 오류: ${(err as Error).message}`,
+      });
+    }
+  }
+
   const allowedFfiPackages = extractFfiPackagesFromBloodToml(files['blood.toml'] ?? '');
   let checkedFiles = 0;
 
@@ -265,7 +298,6 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
 
     const lines = content.split('\n');
 
-    // Parse @command functions and verify needs { std.sys.Fs } usage inside body
     for (let i = 0; i < lines.length; i++) {
       const trimmed = lines[i].trim();
 
@@ -273,7 +305,6 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
         const permMatch = trimmed.match(/permission\s*=\s*"([^"]+)"/);
         const permission = permMatch ? permMatch[1] : '';
 
-        // Gather signature lines until opening '{'
         let sigText = '';
         let fnLine = i + 1;
         let bodyStartLine = i + 1;
@@ -311,7 +342,6 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
             line: fnLine,
           });
 
-          // Inspect function body for undeclared std.sys.Fs usage
           let depth = 0;
           let started = false;
           let bodyText = '';
@@ -364,7 +394,6 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
         }
       }
 
-      // Parse extern service declarations & check blood.toml FFI manifest permission
       const externMatch = trimmed.match(/^(?:pub\s+)?extern\s+service\s+([A-Za-z0-9_]+)/);
       if (externMatch) {
         const serviceName = externMatch[1];
@@ -395,7 +424,6 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
         }
       }
 
-      // Parse Blood test "..." blocks
       const testMatch = trimmed.match(/^test\s+"([^"]+)"/);
       if (testMatch) {
         const title = testMatch[1];
@@ -417,6 +445,37 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
     }
   }
 
+  // 4. Verify every extern service C symbol matches native/include/vein_abi.h and OS native bridges
+  const nativeTargets: Array<{ platform: string; path: string }> = [
+    { platform: 'vein_abi.h', path: 'native/include/vein_abi.h' },
+    { platform: 'macOS', path: 'native/macos/vein_macos.m' },
+    { platform: 'Windows', path: 'native/windows/vein_windows.cpp' },
+    { platform: 'Linux', path: 'native/linux/vein_linux.c' },
+  ];
+  const allSymbols = Array.from(new Set(externServices.flatMap((svc) => svc.symbols)));
+  const missingByPlatform: Array<{ symbol: string; platform: string }> = [];
+  let verifiedSymbols = 0;
+
+  for (const sym of allSymbols) {
+    let symbolOk = true;
+    for (const target of nativeTargets) {
+      const src = files[target.path];
+      if (src !== undefined && !src.includes(sym)) {
+        symbolOk = false;
+        missingByPlatform.push({ symbol: sym, platform: target.platform });
+        diagnostics.push({
+          id: `abi-missing:${target.platform}:${sym}`,
+          filePath: target.path,
+          line: 1,
+          severity: 'error',
+          code: 'E0502',
+          message: `C ABI 심볼 \`${sym}\`이 ${target.platform} 네이티브 브릿지(${target.path})에 구현되지 않았습니다.`,
+        });
+      }
+    }
+    if (symbolOk) verifiedSymbols++;
+  }
+
   const errorCount = diagnostics.filter((d) => d.severity === 'error').length;
   const warningCount = diagnostics.filter((d) => d.severity === 'warning').length;
 
@@ -426,7 +485,13 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
     externServices,
     testBlocks,
     capabilityConfig,
+    mobileCapabilityConfig,
     appConfig,
+    nativeAbiCoverage: {
+      totalSymbols: allSymbols.length,
+      verifiedSymbols,
+      missingByPlatform,
+    },
     checkedFiles,
     errorCount,
     warningCount,

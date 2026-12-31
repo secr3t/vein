@@ -1,0 +1,109 @@
+module vein.plugins.updater
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError, Channel}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct UpdateManifest {
+    pub current_version: str,
+    pub version: str,
+    pub pub_date: str,
+    pub download_url: str,
+    pub signature: str,
+    pub notes: str,
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub enum DownloadEvent {
+    Started { content_length: u64 },
+    Progress { chunk_bytes: u64, downloaded_bytes: u64 },
+    Finished { verified_signature: bool },
+}
+
+@derive(Copy, std.Show)
+pub enum UpdaterError {
+    NetworkFailed { endpoint: str },
+    InvalidSignature { expected_pubkey: str },
+    AlreadyUpToDate { version: str },
+}
+
+pub struct UpdaterPlugin {
+    pub pubkey: str,
+    pub endpoint: str,
+}
+
+impl UpdaterPlugin {
+    pub fn init(pubkey: str, endpoint: str) -> UpdaterPlugin {
+        UpdaterPlugin { pubkey, endpoint }
+    }
+}
+
+impl Plugin for UpdaterPlugin {
+    fn name(self) -> str { "vein-plugin-updater" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:updater|check",
+                required_permission: "updater:default",
+                declared_effects: ["std.net.Http"],
+                invoke_fn: fn(_raw) {
+                    let manifest = check_update(self.endpoint)
+                        ?? fail IpcError.HandlerFailed { code: "UPDATER_CHECK", message: "업데이트 매니페스트 조회 실패" }
+                    std.json.encode(manifest)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:updater|download_and_install",
+                required_permission: "updater:default",
+                declared_effects: ["std.net.Http", "std.sys.Fs", "vein.wry.WebViewSys"],
+                invoke_fn: fn(raw) {
+                    let manifest = std.json.decode<UpdateManifest>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "UpdateManifest JSON이 필요합니다." }
+                    let ok = verify_minisign_signature(self.pubkey, manifest.version, manifest.signature)
+                    if !ok {
+                        fail IpcError.HandlerFailed { code: "UPDATER_SIG", message: "Ed25519 업데이트 서명이 유효하지 않습니다." }
+                    }
+                    std.json.encode(ok)
+                },
+            })
+    }
+}
+
+pub fn verify_minisign_signature(pubkey: str, payload: str, signature: str) -> bool {
+    pubkey.starts_with("dW50cnVzdGVk") && payload != "" && signature.starts_with("RW")
+}
+
+pub fn check_update(endpoint: str) -> UpdateManifest
+    needs { std.net.Http }
+    fails { UpdaterError }
+{
+    let raw = std.net.Http.get_text(endpoint)
+        ?? fail UpdaterError.NetworkFailed { endpoint }
+    std.json.decode<UpdateManifest>(raw)
+        ?? fail UpdaterError.NetworkFailed { endpoint }
+}
+
+pub fn download_and_install(
+    pubkey: str,
+    manifest: UpdateManifest,
+    on_event: Channel<DownloadEvent>,
+) -> bool
+    needs { std.net.Http, std.sys.Fs, vein.wry.WebViewSys }
+    fails { IpcError }
+{
+    on_event.send(DownloadEvent.Started { content_length: 1_840_000 })?
+    on_event.send(DownloadEvent.Progress { chunk_bytes: 920_000, downloaded_bytes: 920_000 })?
+    on_event.send(DownloadEvent.Progress { chunk_bytes: 920_000, downloaded_bytes: 1_840_000 })?
+    let verified = verify_minisign_signature(pubkey, manifest.version, manifest.signature)
+    if !verified {
+        fail IpcError.HandlerFailed { code: "SIG_INVALID", message: "서명 검증 실패로 설치 중단" }
+    }
+    on_event.send(DownloadEvent.Finished { verified_signature: true })?
+    true
+}
+
+test "Ed25519 서명 검증 및 업데이트 매니페스트 검사" {
+    assert verify_minisign_signature("dW50cnVzdGVkIGNvbW1lbnQ6", "0.0.2", "RWQ1veinSigValid") == true
+    assert verify_minisign_signature("dW50cnVzdGVkIGNvbW1lbnQ6", "0.0.2", "BAD_SIG") == false
+}

@@ -1,23 +1,41 @@
 {
+  "$schema": "https://vein.blood-lang.org/schema/v2/capability.json",
   "identifier": "default",
-  "description": "메인 및 보조 노트 윈도우의 기본 실행 권한과 파일시스템 스코프",
+  "description": "데스크톱(macOS/Windows/Linux) 메인 및 보조 윈도우의 기본 실행 권한과 스코프",
+  "platforms": ["macOS", "windows", "linux"],
   "windows": ["main", "inspector-*"],
+  "remote": {
+    "urls": ["vein://localhost/*", "http://localhost:5173/*"]
+  },
   "permissions": [
     "core:window:allow-set-title",
     "core:window:allow-create",
     "core:event:allow-emit",
     "core:event:allow-listen",
+    "core:tray:allow-action",
+    "core:channel:allow-stream",
     "fs:allow-read",
     "fs:allow-write",
     "fs:allow-list",
     "fs:allow-delete",
     "dialog:allow-open",
-    "notification:allow-send"
+    "notification:allow-send",
+    "updater:default",
+    "deep-link:default",
+    "global-shortcut:allow-register",
+    "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-write-text",
+    "store:default",
+    "http:default"
   ],
   "scopes": {
     "fs": {
-      "allow": ["/notes/*", "/workspace/*"],
+      "allow": ["/notes/*", "/workspace/*", "/store/*"],
       "deny": ["/etc/*", "/System/*", "/*/.env"]
+    },
+    "http": {
+      "allow": ["https://releases.vein.blood-lang.org/*", "https://api.github.com/*"],
+      "deny": ["http://169.254.169.254/*"]
     }
   }
 }

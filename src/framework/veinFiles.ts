@@ -1,4 +1,7 @@
-export type FileLanguage = 'blood' | 'typescript' | 'json' | 'toml' | 'markdown';
+import { VEIN_NATIVE_AND_CI_FILES } from './nativeBridgeFiles';
+import { VEIN_PLUGIN_FILES } from './pluginFiles';
+
+export type FileLanguage = 'blood' | 'typescript' | 'json' | 'toml' | 'markdown' | 'c' | 'yaml' | 'swift' | 'kotlin';
 
 export interface FrameworkFile {
   path: string;
@@ -9,12 +12,12 @@ export interface FrameworkFile {
   content: string;
 }
 
-export const VEIN_FRAMEWORK_FILES: FrameworkFile[] = [
+const CORE_VEIN_FILES: FrameworkFile[] = [
   {
     path: 'blood.toml',
     packageGroup: 'Workspace',
     language: 'toml',
-    description: 'Blood 워크스페이스 매니페스트 및 크레이트/패키지 구성',
+    description: 'Blood 워크스페이스 매니페스트 및 FFI 권한·타깃 구성',
     tauriEquivalent: 'Cargo.toml',
     content: `[workspace]
 name = "vein"
@@ -31,8 +34,13 @@ members = [
 ]
 
 [permissions]
-# Blood 컴파일러는 extern service FFI 사용 패키지를 매니페스트에 명시하도록 요구합니다.
+# Blood 컴파일러는 extern service FFI 사용 패키지를 매니페스트에 명시하도록 강제합니다.
+# vein-core는 순수 Blood로 유지하고, OS ABI 바인딩은 tao/wry/plugins로 격리합니다.
 ffi = ["packages/vein-tao", "packages/vein-wry", "packages/vein-plugins"]
+
+[native]
+cmake_dir = "native"
+static_lib = "vein_native"
 
 [profile.release]
 opt_level = 3
@@ -44,10 +52,10 @@ strip = true
     path: 'vein.conf.json',
     packageGroup: 'Workspace',
     language: 'json',
-    description: 'Tauri v2 호환 데스크톱 애플리케이션 선언적 설정',
-    tauriEquivalent: 'tauri.conf.json',
+    description: 'Tauri v2 완전 호환 선언적 데스크톱·모바일 번들 및 보안 설정',
+    tauriEquivalent: 'tauri.conf.json (v2 schema)',
     content: `{
-  "$schema": "https://vein.blood-lang.org/schema/v1/config.json",
+  "$schema": "https://vein.blood-lang.org/schema/v2/config.json",
   "productName": "Vein Notes",
   "version": "0.0.1",
   "identifier": "org.blood.vein.notes",
@@ -55,14 +63,20 @@ strip = true
     "frontendDist": "./examples/notes-app/ui",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "blood check --workspace",
-    "beforeBuildCommand": "blood test --provide std.sys.MemFs"
+    "beforeBuildCommand": "blood test --workspace"
   },
   "app": {
     "withGlobalVein": true,
+    "macOSPrivateApi": false,
+    "trayIcon": {
+      "id": "vein-main-tray",
+      "tooltip": "Vein Notes (Blood Native)",
+      "menuOnLeftClick": true
+    },
     "windows": [
       {
         "label": "main",
-        "title": "Vein Notes — Blood Desktop",
+        "title": "Vein Notes — Blood Desktop (Tauri v2)",
         "width": 980,
         "height": 640,
         "resizable": true,
@@ -72,13 +86,44 @@ strip = true
     ],
     "security": {
       "csp": "default-src 'self' vein://localhost; script-src 'self'; style-src 'self' 'unsafe-inline'",
-      "capabilities": ["default"]
+      "capabilities": ["default", "mobile"]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "msi", "appimage", "deb"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"]
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": {
+      "minimumSystemVersion": "15.0",
+      "frameworks": ["Cocoa", "WebKit", "UserNotifications"]
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "languages": ["Korean", "English"] },
+      "wix": { "language": "ko-KR" }
+    },
+    "linux": {
+      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"] },
+      "appimage": { "bundleMediaFramework": false }
+    },
+    "iOS": {
+      "minimumSystemVersion": "16.0"
+    },
+    "android": {
+      "minSdkVersion": 24
+    }
+  },
+  "plugins": {
+    "updater": {
+      "active": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IFZFSU5WMg==",
+      "endpoints": ["https://releases.vein.blood-lang.org/{{target}}/{{arch}}/{{current_version}}"]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": ["vein-notes"]
+      }
+    }
   }
 }
 `,
@@ -87,28 +132,85 @@ strip = true
     path: 'capabilities/default.json',
     packageGroup: 'Workspace',
     language: 'json',
-    description: '윈도우별 IPC 권한(ACL) 및 경로 스코프 정책',
-    tauriEquivalent: 'capabilities/default.json',
+    description: 'Tauri v2 데스크톱 플랫폼별 권한(ACL), 원격 URL 및 경로 스코프',
+    tauriEquivalent: 'capabilities/default.json (Tauri v2)',
     content: `{
+  "$schema": "https://vein.blood-lang.org/schema/v2/capability.json",
   "identifier": "default",
-  "description": "메인 및 보조 노트 윈도우의 기본 실행 권한과 파일시스템 스코프",
+  "description": "데스크톱(macOS/Windows/Linux) 메인 및 보조 윈도우의 기본 실행 권한과 스코프",
+  "platforms": ["macOS", "windows", "linux"],
   "windows": ["main", "inspector-*"],
+  "remote": {
+    "urls": ["vein://localhost/*", "http://localhost:5173/*"]
+  },
   "permissions": [
     "core:window:allow-set-title",
     "core:window:allow-create",
     "core:event:allow-emit",
     "core:event:allow-listen",
+    "core:tray:allow-action",
+    "core:channel:allow-stream",
     "fs:allow-read",
     "fs:allow-write",
     "fs:allow-list",
     "fs:allow-delete",
     "dialog:allow-open",
-    "notification:allow-send"
+    "notification:allow-send",
+    "updater:default",
+    "deep-link:default",
+    "global-shortcut:allow-register",
+    "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-write-text",
+    "store:default",
+    "http:default"
   ],
   "scopes": {
     "fs": {
-      "allow": ["/notes/*", "/workspace/*"],
+      "allow": ["/notes/*", "/workspace/*", "/store/*"],
       "deny": ["/etc/*", "/System/*", "/*/.env"]
+    },
+    "http": {
+      "allow": ["https://releases.vein.blood-lang.org/*", "https://api.github.com/*"],
+      "deny": ["http://169.254.169.254/*"]
+    }
+  }
+}
+`,
+  },
+  {
+    path: 'capabilities/mobile.json',
+    packageGroup: 'Workspace',
+    language: 'json',
+    description: 'Tauri v2 모바일(iOS / Android) 전용 최소 권한 ACL 정책',
+    tauriEquivalent: 'capabilities/mobile.json (Tauri v2)',
+    content: `{
+  "$schema": "https://vein.blood-lang.org/schema/v2/capability.json",
+  "identifier": "mobile",
+  "description": "iOS WKWebView 및 Android WebView 타깃용 샌드박스 권한 정책",
+  "platforms": ["iOS", "android"],
+  "windows": ["main"],
+  "permissions": [
+    "core:event:allow-emit",
+    "core:event:allow-listen",
+    "core:channel:allow-stream",
+    "fs:allow-read",
+    "fs:allow-write",
+    "fs:allow-list",
+    "notification:allow-send",
+    "deep-link:default",
+    "clipboard-manager:allow-read-text",
+    "clipboard-manager:allow-write-text",
+    "store:default",
+    "http:default"
+  ],
+  "scopes": {
+    "fs": {
+      "allow": ["/notes/*", "/store/*"],
+      "deny": ["/etc/*", "/System/*", "/*/.env"]
+    },
+    "http": {
+      "allow": ["https://api.github.com/*"],
+      "deny": ["http://169.254.169.254/*"]
     }
   }
 }
@@ -118,15 +220,20 @@ strip = true
     path: 'examples/notes-app/src/main.blood',
     packageGroup: 'examples/notes-app',
     language: 'blood',
-    description: '@command와 Blood 이펙트 시스템(needs/provide)으로 작성한 데스크톱 앱',
-    tauriEquivalent: 'src-tauri/src/main.rs',
+    description: 'Tauri v2 @command, Channel<T> 스트리밍, Tray/Menu, Mobile 엔트리를 포함한 데스크톱 앱',
+    tauriEquivalent: 'src-tauri/src/lib.rs + main.rs (Tauri v2)',
     content: `module notes_app
 
 import vein.app.{Builder, AppHandle}
 import vein.ipc.{IpcError, Channel}
 import vein.event.{EventBus}
+import vein.tao.tray.{TrayIconBuilder, MenuItem}
 import vein.plugins.fs.{FsPlugin}
 import vein.plugins.dialog.{DialogPlugin, OpenDialogOptions}
+import vein.plugins.updater.{UpdaterPlugin}
+import vein.plugins.deep_link.{DeepLinkPlugin, SingleInstancePlugin}
+import vein.plugins.desktop_ext.{GlobalShortcutPlugin, ClipboardPlugin, NotificationPlugin}
+import vein.plugins.store_http.{StorePlugin, HttpPlugin}
 
 @derive(Copy, std.Eq, std.Show, std.json.Codec)
 pub struct NoteEntry {
@@ -134,6 +241,14 @@ pub struct NoteEntry {
     pub title: str,
     pub bytes: u64,
     pub updated_at: str,
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct ExportProgress {
+    pub percent: u8,
+    pub processed_files: u32,
+    pub total_files: u32,
+    pub stage: str,
 }
 
 @derive(std.Show, std.json.Codec)
@@ -224,6 +339,28 @@ pub fn delete_note(path: str) -> bool
     true
 }
 
+// Tauri v2 Streaming Channel<T> 동등 구현: 대용량 내보내기 진행률을 WebView로 실시간 전송
+@command(permission = "core:channel:allow-stream")
+pub fn stream_export_notes(on_progress: Channel<ExportProgress>) -> u32
+    needs { std.sys.Fs, vein.wry.WebViewSys }
+    fails { IpcError }
+{
+    let paths = std.sys.Fs.read_dir("/notes") ?? []
+    let total = paths.len()
+    on_progress.send(ExportProgress { percent: 25, processed_files: 1, total_files: total, stage: "인덱싱" })?
+    on_progress.send(ExportProgress { percent: 60, processed_files: total, total_files: total, stage: "압축" })?
+    on_progress.send(ExportProgress { percent: 100, processed_files: total, total_files: total, stage: "완료" })?
+    total
+}
+
+@command(permission = "core:tray:allow-action")
+pub fn trigger_tray_action(action_id: str) -> str
+    needs { vein.event.EventBus }
+{
+    vein.event.EventBus.emit("tray:menu", action_id)
+    action_id
+}
+
 @command(permission = "core:window:allow-set-title")
 pub fn set_window_title(window_label: str, title: str) -> ()
     needs { vein.app.AppHandle }
@@ -245,7 +382,7 @@ pub fn get_system_info() -> SystemInfo
     needs { vein.app.AppHandle }
 {
     SystemInfo {
-        runtime: "Vein 0.0.1 (Blood Native Core)",
+        runtime: "Vein 0.0.1 (Blood Native Core · Tauri v2 Parity)",
         language: "Blood (anomalyco/blood)",
         webview_engine: vein.app.AppHandle.webview_engine_name(),
         binary_size_kb: 1840,
@@ -253,24 +390,43 @@ pub fn get_system_info() -> SystemInfo
     }
 }
 
-pub fn main() -> u8
-    needs { std.sys.Fs, std.sys.Stdio, vein.tao.NativeWindowSys, vein.wry.WebViewSys }
+// Tauri v2 스타일 통합 런타임 진입점 (데스크톱 main() + 모바일 @mobile_entry 공용)
+@mobile_entry
+pub fn run() -> u8
+    needs { std.sys.Fs, std.sys.Stdio, vein.tao.NativeWindowSys, vein.tao.tray.NativeTraySys, vein.wry.WebViewSys }
 {
     try {
         Builder.default()
             .plugin(FsPlugin.init())
             .plugin(DialogPlugin.init())
+            .plugin(UpdaterPlugin.init("dW50cnVzdGVkIGNvbW1lbnQ6", "https://releases.vein.blood-lang.org/latest.json"))
+            .plugin(DeepLinkPlugin.init("vein-notes"))
+            .plugin(GlobalShortcutPlugin.init())
+            .plugin(ClipboardPlugin.init())
+            .plugin(NotificationPlugin.init())
+            .plugin(StorePlugin.init("/store/settings.json"))
+            .plugin(HttpPlugin.init())
             .invoke_handler(vein.generate_handler([
                 list_notes,
                 read_note,
                 save_note,
                 delete_note,
+                stream_export_notes,
+                trigger_tray_action,
                 set_window_title,
                 open_dialog,
                 get_system_info,
             ]))
             .setup(fn(app: AppHandle) {
-                std.sys.Stdio.println("Vein 런타임 초기화 완료: \${app.identifier()}")
+                let _tray = TrayIconBuilder.with_id("vein-main-tray")
+                    .tooltip("Vein Notes (Blood Native)")
+                    .menu([
+                        MenuItem { id: "new_note", label: "새 노트 작성" },
+                        MenuItem { id: "toggle_inspector", label: "이벤트 인스펙터 열기" },
+                        MenuItem { id: "export_stream", label: "Channel 스트림 내보내기" },
+                    ])
+                    .build()
+                std.sys.Stdio.println("Vein v2 런타임 초기화 완료: \${app.identifier()}")
             })
             .run(vein.generate_context("vein.conf.json"))?
         0
@@ -280,6 +436,12 @@ pub fn main() -> u8
             1
         }
     }
+}
+
+pub fn main() -> u8
+    needs { std.sys.Fs, std.sys.Stdio, vein.tao.NativeWindowSys, vein.tao.tray.NativeTraySys, vein.wry.WebViewSys }
+{
+    run()
 }
 
 test "MemFs 주입으로 디스크 I/O 없이 노트 저장/읽기 검증" {
@@ -296,11 +458,17 @@ test "MemFs 주입으로 디스크 I/O 없이 노트 저장/읽기 검증" {
     path: 'packages/vein-core/src/ipc.blood',
     packageGroup: 'packages/vein-core',
     language: 'blood',
-    description: '타입 안전 JSON-RPC IPC 디스패처, 에러 전파 및 스트리밍 Channel<T>',
-    tauriEquivalent: 'crates/tauri/src/ipc/mod.rs',
+    description: 'Tauri v2 JSON + Raw Binary(ArrayBuffer) IPC 디스패처 및 스트리밍 Channel<T>',
+    tauriEquivalent: 'crates/tauri/src/ipc/mod.rs + channel.rs',
     content: `module vein.ipc
 
 import vein.acl.{AclPolicy, AclError}
+
+@derive(std.Show)
+pub enum IpcBody {
+    Json { text: str },
+    RawBytes { bytes: [u8] },
+}
 
 @derive(Copy, std.Eq, std.Show, std.json.Codec)
 pub struct IpcRequest {
@@ -308,6 +476,7 @@ pub struct IpcRequest {
     pub window_label: str,
     pub command: str,
     pub payload_json: str,
+    pub is_raw_binary: bool,
 }
 
 @derive(std.Show, std.json.Codec)
@@ -373,7 +542,7 @@ impl IpcRouter {
     }
 }
 
-// 대용량 스트리밍 응답을 위한 Tauri Channel<T> 동등 구현
+// 대용량 스트리밍 응답을 위한 Tauri v2 Channel<T> 동등 구현
 pub struct Channel<T> {
     pub channel_id: u64,
     pub window_label: str,
@@ -399,6 +568,7 @@ test "미등록 커맨드 호출 시 CommandNotFound 반환" {
             window_label: "main",
             command: "unknown_cmd",
             payload_json: "{}",
+            is_raw_binary: false,
         })
         match res {
             .Err { error: .CommandNotFound { command }, .. } => assert command == "unknown_cmd",
@@ -412,7 +582,7 @@ test "미등록 커맨드 호출 시 CommandNotFound 반환" {
     path: 'packages/vein-core/src/acl.blood',
     packageGroup: 'packages/vein-core',
     language: 'blood',
-    description: 'Capabilities ACL 검증기 및 경로 스코프(allow/deny) 매처',
+    description: 'Tauri v2 멀티 플랫폼 Capabilities ACL 검증기 및 경로 스코프(allow/deny) 매처',
     tauriEquivalent: 'crates/tauri-utils/src/acl/mod.rs',
     content: `module vein.acl
 
@@ -427,6 +597,7 @@ pub struct FsScope {
 @derive(std.Eq, std.Show, std.json.Codec)
 pub struct Capability {
     pub identifier: str,
+    pub platforms: [str],
     pub windows: [str],
     pub permissions: [str],
     pub fs_scope: FsScope,
@@ -447,12 +618,16 @@ pub fn glob_matches(pattern: str, value: str) -> bool {
 
 pub fn check_capability(
     caps: [Capability],
+    platform: str,
     window_label: str,
     permission: str,
     target_path: str,
 ) -> () fails { IpcError } {
     let mut granted = false
     for cap in caps {
+        let plat_ok = cap.platforms.len() == 0 || cap.platforms.contains(platform)
+        if !plat_ok { continue }
+
         let win_ok = cap.windows.any(fn(w) { glob_matches(w, window_label) })
         if !win_ok { continue }
 
@@ -484,6 +659,7 @@ pub fn check_capability(
 test "deny 스코프가 allow 스코프보다 항상 우선함" {
     let cap = Capability {
         identifier: "default",
+        platforms: ["macOS", "windows", "linux"],
         windows: ["main"],
         permissions: ["fs:allow-read"],
         fs_scope: FsScope {
@@ -492,7 +668,7 @@ test "deny 스코프가 allow 스코프보다 항상 우선함" {
         },
     }
     let blocked = try {
-        check_capability([cap], "main", "fs:allow-read", "/notes/.env.local")?
+        check_capability([cap], "macOS", "main", "fs:allow-read", "/notes/.env.local")?
         false
     } catch {
         .ScopeViolation { .. } => true,
@@ -538,7 +714,6 @@ impl ScopedEventHub {
         }
     }
 
-    // 구조적 동시성 scope 안에서 등록된 모든 리스너와 WebView로 안전하게 브로드캐스트합니다.
     pub fn broadcast(mut self, target: str, event: str, payload_json: str) -> EventEnvelope
         needs { vein.wry.WebViewSys }
     {
@@ -569,10 +744,52 @@ impl ScopedEventHub {
 `,
   },
   {
+    path: 'packages/vein-core/src/mobile.blood',
+    packageGroup: 'packages/vein-core',
+    language: 'blood',
+    description: 'Tauri v2 iOS(WKWebView) / Android(WebView JNI) 모바일 플러그인 브릿지',
+    tauriEquivalent: 'crates/tauri/src/plugin/mobile.rs',
+    content: `module vein.mobile
+
+import vein.ipc.{IpcError}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub enum MobilePlatform {
+    IOS { min_version: str },
+    Android { min_sdk: u32 },
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct SafeAreaInsets {
+    pub top: u32,
+    pub bottom: u32,
+    pub left: u32,
+    pub right: u32,
+}
+
+pub service MobilePluginBridge {
+    fn platform() -> MobilePlatform
+    fn safe_area_insets() -> SafeAreaInsets
+    fn invoke_native_plugin(plugin_name: str, method: str, payload_json: str) -> str fails { IpcError }
+}
+
+pub fn dispatch_mobile_plugin(
+    plugin_name: str,
+    method: str,
+    payload_json: str,
+) -> str
+    needs { MobilePluginBridge }
+    fails { IpcError }
+{
+    MobilePluginBridge.invoke_native_plugin(plugin_name, method, payload_json)?
+}
+`,
+  },
+  {
     path: 'packages/vein-core/src/app.blood',
     packageGroup: 'packages/vein-core',
     language: 'blood',
-    description: 'Tauri Builder / App / AppHandle / Plugin 코어 오케스트레이션',
+    description: 'Tauri v2 Builder / App / AppHandle / WebviewWindow / Plugin 코어 오케스트레이션',
     tauriEquivalent: 'crates/tauri/src/app.rs',
     content: `module vein.app
 
@@ -693,7 +910,7 @@ impl Builder {
     path: 'packages/vein-tao/src/lib.blood',
     packageGroup: 'packages/vein-tao',
     language: 'blood',
-    description: 'OS 네이티브 윈도우 및 이벤트 루프 FFI 바인딩 (Cocoa / Win32 / GTK3)',
+    description: 'OS 네이티브 윈도우 및 이벤트 루프 FFI 바인딩 (native/include/vein_abi.h 일치)',
     tauriEquivalent: 'tao (windowing)',
     content: `module vein.tao
 
@@ -732,7 +949,7 @@ pub enum WindowEvent {
     IpcMessage { window_label: str, raw_json: str },
 }
 
-// Blood extern service로 플랫폼 C 심볼(libvein_tao)을 명시적 이펙트로 캡슐화합니다.
+// native/include/vein_abi.h 심볼과 1:1 매핑되는 Blood extern service
 pub extern service NativeWindowSys {
     fn loop_create() -> u64 = "vein_tao_loop_create"
     fn create_window(loop_id: u64, title: str, desc: NativeWindowDesc) -> u64 = "vein_tao_window_new"
@@ -788,6 +1005,63 @@ impl EventLoop {
 `,
   },
   {
+    path: 'packages/vein-tao/src/tray.blood',
+    packageGroup: 'packages/vein-tao',
+    language: 'blood',
+    description: 'Tauri v2 시스템 트레이(TrayIconBuilder) 및 네이티브 메뉴 FFI 바인딩',
+    tauriEquivalent: 'tray-icon + muda (Tauri v2 Tray & Menu)',
+    content: `module vein.tao.tray
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct MenuItem {
+    pub id: str,
+    pub label: str,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct TrayHandle {
+    pub raw_id: u64,
+    pub id: str,
+}
+
+pub extern service NativeTraySys {
+    fn create_tray(id: str, tooltip: str) -> u64 = "vein_tray_create"
+    fn set_menu_json(tray_id: u64, menu_json: str) -> () = "vein_tray_set_menu_json"
+    fn destroy_tray(tray_id: u64) -> () = "vein_tray_destroy"
+}
+
+pub struct TrayIconBuilder {
+    id: str,
+    tooltip: str,
+    items: [MenuItem],
+}
+
+impl TrayIconBuilder {
+    pub fn with_id(id: str) -> TrayIconBuilder {
+        TrayIconBuilder { id, tooltip: "", items: [] }
+    }
+
+    pub fn tooltip(mut self, text: str) -> TrayIconBuilder {
+        self.tooltip = text
+        self
+    }
+
+    pub fn menu(mut self, items: [MenuItem]) -> TrayIconBuilder {
+        self.items = items
+        self
+    }
+
+    pub fn build(self) -> TrayHandle
+        needs { NativeTraySys }
+    {
+        let raw_id = NativeTraySys.create_tray(self.id, self.tooltip)
+        NativeTraySys.set_menu_json(raw_id, std.json.encode(self.items))
+        TrayHandle { raw_id, id: self.id }
+    }
+}
+`,
+  },
+  {
     path: 'packages/vein-wry/src/lib.blood',
     packageGroup: 'packages/vein-wry',
     language: 'blood',
@@ -818,7 +1092,6 @@ pub struct WebView {
     pub label: str,
 }
 
-// OS 내장 WebView 엔진(macOS WKWebView, Windows WebView2, Linux WebKitGTK) 바인딩
 pub extern service WebViewSys {
     fn attach_webview(window_id: u64, entry_url: str, csp: str) -> u64 = "vein_wry_attach"
     fn register_protocol(webview_id: u64, scheme: str) -> () = "vein_wry_register_protocol"
@@ -827,7 +1100,6 @@ pub extern service WebViewSys {
     fn eval_js_all(script: str) -> () = "vein_wry_eval_js_all"
 }
 
-// WebView 측에서 window.ipc.postMessage()를 호출하면 C 브릿지가 이 함수를 실행합니다.
 @export("vein_wry_on_ipc_from_guest")
 pub fn on_ipc_from_guest(window_label_ptr: u64, payload_len: u64) -> u64 {
     if payload_len == 0 { 0 } else { window_label_ptr }
@@ -839,7 +1111,6 @@ impl WebView {
     {
         let id = WebViewSys.attach_webview(window.raw_id, cfg.entry_url, cfg.csp)
         WebViewSys.register_protocol(id, cfg.protocol_scheme)
-        // 게스트 페이지 로드 전에 __VEIN_INTERNALS__ 브릿지 스크립트를 주입합니다.
         WebViewSys.eval_js(id, "window.__VEIN_IPC_READY__ = true;")
         WebView { raw_id: id, label: cfg.label }
     }
@@ -850,12 +1121,10 @@ impl WebView {
     path: 'packages/vein-macros/src/lib.blood',
     packageGroup: 'packages/vein-macros',
     language: 'blood',
-    description: '컴파일 타임 @command 코드 생성 및 generate_handler 매크로',
+    description: '컴파일 타임 @command / @mobile_entry 코드 생성 매크로',
     tauriEquivalent: 'crates/tauri-macros/src/lib.rs',
     content: `module vein.macros
 
-// Blood 컴파일 타임 매크로는 Rust proc_macro의 생명주기/토큰 복잡성 없이
-// 함수 시그니처의 needs { ... } 와 fails { ... } 절을 직접 검사하여 IPC 래퍼를 생성합니다.
 @derive(std.Show)
 pub struct CommandSignature {
     pub fn_name: str,
@@ -968,7 +1237,7 @@ test "provide std.sys.MemFs로 플러그인 I/O 왕복 테스트" {
     packageGroup: 'packages/vein-plugins',
     language: 'blood',
     description: '네이티브 OS 파일 선택 다이얼로그 및 시스템 알림 플러그인',
-    tauriEquivalent: 'plugins-workspace/plugins/dialog',
+    tauriEquivalent: 'plugins-workspace/plugins/dialog + notification',
     content: `module vein.plugins.dialog
 
 import vein.app.{Plugin}
@@ -1020,32 +1289,69 @@ pub fn open_files(opts: OpenDialogOptions) -> [str]
     path: 'packages/vein-cli/src/main.blood',
     packageGroup: 'packages/vein-cli',
     language: 'blood',
-    description: 'vein dev / build / check / bundle 크로스 플랫폼 번들러 CLI',
-    tauriEquivalent: 'crates/tauri-cli/src/main.rs',
+    description: 'Tauri v2 표준 타깃 트리플 · --runner xwin(NSIS 크로스) · 모바일 빌드 CLI',
+    tauriEquivalent: 'crates/tauri-cli/src/build.rs (Tauri v2)',
     content: `module vein.cli
 
 @derive(Copy, std.Eq, std.Show)
 pub enum CliCommand {
     Dev { port: u16 },
-    Build { target: str, bundle: bool },
+    Build { target_triple: str, runner: str, bundles: str },
+    AddCommand { name: str, permission: str },
+    AddPlugin { name: str },
     Check,
-    Test { mem_fs: bool },
+    Test,
 }
 
 @derive(Copy, std.Show)
 pub enum CliError {
     InvalidArgs { usage: str },
+    UnsupportedTarget { target: str },
     ConfigMissing { path: str },
     BuildFailed { step: str },
+}
+
+// 약식 타깃 이름을 Blood LLVM 공식 타깃 트리플로 정규화합니다.
+pub fn resolve_target_triple(raw: str) -> str fails { CliError } {
+    match raw {
+        "macos-arm64" => "aarch64-apple-macos",
+        "aarch64-apple-macos" => "aarch64-apple-macos",
+        "macos-x64" => "x86_64-apple-macos",
+        "x86_64-apple-macos" => "x86_64-apple-macos",
+        "windows-x64" => "x86_64-pc-windows-msvc",
+        "x86_64-pc-windows-msvc" => "x86_64-pc-windows-msvc",
+        "linux-x64" => "x86_64-unknown-linux-gnu",
+        "x86_64-unknown-linux-gnu" => "x86_64-unknown-linux-gnu",
+        "ios-arm64" => "aarch64-apple-ios",
+        "aarch64-apple-ios" => "aarch64-apple-ios",
+        "android-arm64" => "aarch64-linux-android",
+        "aarch64-linux-android" => "aarch64-linux-android",
+        _ => fail CliError.UnsupportedTarget { target: raw },
+    }
 }
 
 pub fn parse_args(args: [str]) -> CliCommand fails { CliError } {
     match args.get(1) ?? "check" {
         "dev" => CliCommand.Dev { port: 5173 },
-        "build" => CliCommand.Build { target: args.get(2) ?? "host", bundle: true },
+        "build" => {
+            let triple = resolve_target_triple(args.get(2) ?? "aarch64-apple-macos")?
+            let runner = args.get(3) ?? "native"
+            let bundles = args.get(4) ?? "all"
+            CliCommand.Build { target_triple: triple, runner, bundles }
+        },
+        "add" => {
+            let kind = args.get(2) ?? "command"
+            let name = args.get(3) ?? "custom_action"
+            if kind == "plugin" {
+                CliCommand.AddPlugin { name }
+            } else {
+                let perm = args.get(4) ?? "app:allow-\${name}"
+                CliCommand.AddCommand { name, permission: perm }
+            }
+        },
         "check" => CliCommand.Check,
-        "test" => CliCommand.Test { mem_fs: true },
-        _ => fail CliError.InvalidArgs { usage: "vein <dev|build|check|test>" },
+        "test" => CliCommand.Test,
+        _ => fail CliError.InvalidArgs { usage: "vein <dev|build|add|check|test>" },
     }
 }
 
@@ -1059,20 +1365,27 @@ pub fn main() -> u8
 
         match cmd {
             .Dev { port } => {
-                std.sys.Stdio.println("Vein Dev 서버 시작 (WebView -> http://localhost:\${port})")
+                std.sys.Stdio.println("Vein v2 Dev 서버 시작 (WebView -> http://localhost:\${port})")
                 std.sys.Process.exec("blood", ["run", "--workspace"])?
             },
-            .Build { target, bundle } => {
-                std.sys.Stdio.println("Blood 네이티브 릴리스 빌드 시작: \${target}")
-                std.sys.Process.exec("blood", ["build", "--release", "--target", target])?
-                if bundle {
-                    std.sys.Stdio.println("네이티브 설치 패키지 생성 완료 (dmg / msi / AppImage)")
+            .Build { target_triple, runner, bundles } => {
+                std.sys.Stdio.println("Blood LLVM 타깃 빌드: \${target_triple} (runner=\${runner}, bundles=\${bundles})")
+                if runner == "xwin" {
+                    std.sys.Process.exec("xwin", ["--accept-license", "splat", "--output", ".xwin"])?
                 }
+                std.sys.Process.exec("blood", ["build", "--release", "--target", target_triple])?
+                std.sys.Stdio.println("Tauri v2 번들 생성 완료 (\${bundles})")
+            },
+            .AddCommand { name, permission } => {
+                std.sys.Stdio.println("스캐폴딩 생성: @command(\${permission}) pub fn \${name}(...)")
+            },
+            .AddPlugin { name } => {
+                std.sys.Stdio.println("스캐폴딩 생성: packages/vein-plugins/src/\${name}.blood")
             },
             .Check => {
                 std.sys.Process.exec("blood", ["check", "--workspace"])?
             },
-            .Test { .. } => {
+            .Test => {
                 std.sys.Process.exec("blood", ["test", "--workspace"])?
             },
         }
@@ -1084,14 +1397,20 @@ pub fn main() -> u8
         }
     }
 }
+
+test "표준 Blood LLVM 타깃 트리플 정규화 검증" {
+    assert resolve_target_triple("macos-arm64")? == "aarch64-apple-macos"
+    assert resolve_target_triple("windows-x64")? == "x86_64-pc-windows-msvc"
+    assert resolve_target_triple("linux-x64")? == "x86_64-unknown-linux-gnu"
+}
 `,
   },
   {
     path: 'packages/vein-api-js/index.ts',
     packageGroup: 'packages/vein-api-js',
     language: 'typescript',
-    description: '@tauri-apps/api 드롭인 호환 프런트엔드 TypeScript SDK',
-    tauriEquivalent: 'packages/api/src/index.ts',
+    description: '@tauri-apps/api v2 드롭인 호환 SDK (invoke / Channel / convertFileSrc / Tray / Event)',
+    tauriEquivalent: '@tauri-apps/api v2 (core, event, window, tray)',
     content: `export interface UnlistenFn {
   (): void;
 }
@@ -1103,8 +1422,23 @@ export interface Event<T> {
   seq: number;
 }
 
+/** Tauri v2의 Channel<T>와 동일한 스트리밍 IPC 수신 객체 */
+export class Channel<T = unknown> {
+  public readonly id: number;
+  public onmessage: (message: T) => void = () => {};
+
+  constructor(onmessage?: (message: T) => void) {
+    this.id = Math.floor(Math.random() * 1_000_000) + 1;
+    if (onmessage) this.onmessage = onmessage;
+  }
+
+  toJSON() {
+    return \`__CHANNEL__:\${this.id}\`;
+  }
+}
+
 interface VeinInternals {
-  invoke<T>(command: string, args?: Record<string, unknown>): Promise<T>;
+  invoke<T>(command: string, args?: Record<string, unknown> | ArrayBuffer | Uint8Array): Promise<T>;
   emit(event: string, payload?: unknown): Promise<void>;
   emitTo(windowLabel: string, event: string, payload?: unknown): Promise<void>;
   listen<T>(event: string, handler: (event: Event<T>) => void): Promise<UnlistenFn>;
@@ -1119,30 +1453,33 @@ declare global {
 
 function internals(): VeinInternals {
   if (!window.__VEIN_INTERNALS__) {
-    throw new Error('Vein WebView 런타임 브릿지(__VEIN_INTERNALS__)가 초기화되지 않았습니다.');
+    throw new Error('Vein v2 WebView 브릿지(__VEIN_INTERNALS__)가 초기화되지 않았습니다.');
   }
   return window.__VEIN_INTERNALS__;
 }
 
-/** Tauri의 core.invoke()와 동일한 시그니처로 Blood @command 함수를 호출합니다. */
+/** Tauri v2 core.invoke() 동일 시그니처 (JSON 및 Raw Binary ArrayBuffer 지원) */
 export async function invoke<T = unknown>(
   command: string,
-  args: Record<string, unknown> = {},
+  args: Record<string, unknown> | ArrayBuffer | Uint8Array = {},
 ): Promise<T> {
   return internals().invoke<T>(command, args);
 }
 
-/** 모든 Vein 윈도우와 Blood 백엔드 EventBus로 타입 이벤트를 송신합니다. */
+/** Tauri v2 convertFileSrc() 동일 구현 (로컬 파일 경로 -> vein://asset.localhost URL) */
+export function convertFileSrc(filePath: string, protocol = 'asset'): string {
+  const encoded = encodeURIComponent(filePath);
+  return \`\${protocol}://localhost/\${encoded}\`;
+}
+
 export async function emit(event: string, payload?: unknown): Promise<void> {
   return internals().emit(event, payload);
 }
 
-/** 특정 윈도우 라벨을 대상으로 이벤트를 송신합니다. */
 export async function emitTo(windowLabel: string, event: string, payload?: unknown): Promise<void> {
   return internals().emitTo(windowLabel, event, payload);
 }
 
-/** Blood 백엔드 및 타 윈도우에서 발생한 이벤트를 구독합니다. */
 export async function listen<T = unknown>(
   event: string,
   handler: (event: Event<T>) => void,
@@ -1157,15 +1494,49 @@ export function getCurrentWindow(label = 'main') {
     emit: (event: string, payload?: unknown) => emitTo(label, event, payload),
   };
 }
+
+// Tauri v2 공식 플러그인 호환 SDK 래퍼
+export const updater = {
+  check: () => invoke<{ version: string; download_url: string; signature: string }>('plugin:updater|check'),
+  downloadAndInstall: (manifest: Record<string, unknown>) =>
+    invoke<{ verified_signature: boolean }>('plugin:updater|download_and_install', manifest),
+};
+
+export const deepLink = {
+  open: (url: string) => invoke<{ scheme: string; path: string }>('plugin:deep-link|open', { url }),
+};
+
+export const globalShortcut = {
+  register: (accelerator: string) => invoke<boolean>('plugin:global-shortcut|register', { accelerator }),
+};
+
+export const clipboard = {
+  readText: () => invoke<string>('plugin:clipboard-manager|read_text'),
+  writeText: (text: string) => invoke<boolean>('plugin:clipboard-manager|write_text', { text }),
+};
+
+export const notification = {
+  send: (title: string, body: string) => invoke<boolean>('plugin:notification|send', { title, body }),
+};
+
+export const store = {
+  get: <T = string>(key: string) => invoke<T>('plugin:store|get', { key }),
+  set: (key: string, value: string) => invoke<boolean>('plugin:store|set', { key, value }),
+};
+
+export const http = {
+  fetch: (url: string, method = 'GET') =>
+    invoke<{ status: number; url: string; body: string }>('plugin:http|fetch', { url, method }),
+};
 `,
   },
   {
     path: 'examples/notes-app/ui/app.ts',
     packageGroup: 'examples/notes-app',
     language: 'typescript',
-    description: '@vein-apps/api로 Blood 백엔드 커맨드를 호출하는 게스트 UI 코드',
+    description: '@vein-apps/api v2(invoke / Channel / listen)를 호출하는 게스트 UI 코드',
     tauriEquivalent: 'src/main.ts',
-    content: `import { invoke, listen, getCurrentWindow } from '@vein-apps/api';
+    content: `import { invoke, listen, Channel, getCurrentWindow } from '@vein-apps/api';
 
 interface NoteEntry {
   path: string;
@@ -1174,13 +1545,25 @@ interface NoteEntry {
   updated_at: string;
 }
 
+interface ExportProgress {
+  percent: number;
+  processed_files: number;
+  total_files: number;
+  stage: string;
+}
+
 export async function bootstrapNotesUi() {
   const notes = await invoke<NoteEntry[]>('list_notes');
   console.log('초기 로드된 노트:', notes.length);
 
   await listen<NoteEntry>('note:saved', (event) => {
-    console.log('다른 윈도우 또는 백엔드에서 노트 저장됨:', event.payload.path);
+    console.log('노트 저장 브로드캐스트 수신:', event.payload.path);
   });
+
+  const channel = new Channel<ExportProgress>((msg) => {
+    console.log(\`내보내기 진행률 \${msg.percent}% (\${msg.stage})\`);
+  });
+  await invoke<number>('stream_export_notes', { on_progress: channel });
 
   await getCurrentWindow('main').setTitle(\`Vein Notes (\${notes.length}개 문서)\`);
 }
@@ -1190,34 +1573,37 @@ export async function bootstrapNotesUi() {
     path: 'README.md',
     packageGroup: 'Workspace',
     language: 'markdown',
-    description: 'Vein 프레임워크 구조, Blood 언어 설계 원칙 및 실행 가이드',
+    description: 'Vein v0.0.1 Tauri v2 완전 호환 프레임워크 구조 및 빌드 가이드',
     tauriEquivalent: 'README.md',
-    content: `# Vein — Blood 언어 기반 Tauri 호환 데스크톱 프레임워크
+    content: `# Vein v0.0.1 — Blood 언어 기반 Tauri v2 완전 호환 프레임워크
 
-**Vein**은 [anomalyco/blood](https://github.com/anomalyco/blood) 언어로 [tauri-apps/tauri](https://github.com/tauri-apps/tauri)의 아키텍처와 개발자 경험을 1:1로 구현한 네이티브 데스크톱 프레임워크입니다.
+**Vein**은 [anomalyco/blood](https://github.com/anomalyco/blood) 언어로 [tauri-apps/tauri](https://github.com/tauri-apps/tauri) v2의 전체 아키텍처(데스크톱 + 모바일 + 트레이/메뉴 + Channel 스트리밍 + 멀티 플랫폼 ACL + C/Obj-C/C++ 네이티브 브릿지 + CI 릴리스 파이프라인)를 1:1로 구현한 프레임워크입니다.
 
-## 핵심 설계 매핑 (Tauri → Vein)
-
-- **vein-tao** (\`tao\` 대응): \`extern service NativeWindowSys\`와 \`@repr(C) @derive(abi.C)\`로 macOS Cocoa / Win32 / Linux GTK3 윈도우 및 이벤트 루프를 연결합니다.
-- **vein-wry** (\`wry\` 대응): OS 내장 WebView(WKWebView / WebView2 / WebKitGTK)와 \`vein://localhost\` 커스텀 프로토콜을 제공합니다.
-- **vein-core**: Blood의 \`needs { ... }\` 이펙트 시스템과 \`fails { IpcError }\` 타입 에러를 결합하여 컴파일 타임 + 런타임 이중 권한 경계를 강제합니다.
-- **테스트 용이성**: \`provide { std.sys.MemFs }\` 블록으로 실제 디스크 I/O 없이 모든 Tauri 플러그인과 \`@command\` 핸들러를 밀리초 단위로 결정론적 테스트할 수 있습니다.
-
-## 빠른 시작
+## 크로스 플랫폼 빌드 (Tauri v2 동일 전략)
 
 \`\`\`bash
-# 1. 워크스페이스 전체 이펙트·타입 증분 검사
+# 1. Blood 정적 이펙트/타입 검사 및 MemFs 결정론적 테스트
 blood check --workspace
-
-# 2. MemFs 주입 결정론적 테스트 실행
 blood test --workspace
 
-# 3. 개발 모드 실행
-blood run -p vein-cli -- dev
+# 2. 네이티브 OS 브릿지 정적 라이브러리 빌드 (macOS / Windows / Linux)
+cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release
+cmake --build native/build
 
-# 4. 릴리스 네이티브 번들 빌드 (dmg / msi / AppImage)
-blood run -p vein-cli -- build macos-arm64
+# 3. 표준 Blood LLVM 타깃 트리플 릴리스 빌드
+blood run -p vein-cli -- build aarch64-apple-macos native dmg,app
+blood run -p vein-cli -- build x86_64-unknown-linux-gnu native appimage,deb
+blood run -p vein-cli -- build x86_64-pc-windows-msvc native msi,nsis
+
+# 4. Linux/macOS 호스트에서 Windows NSIS 크로스 컴파일 (Tauri v2 xwin 동일)
+blood run -p vein-cli -- build x86_64-pc-windows-msvc xwin nsis
 \`\`\`
 `,
   },
+];
+
+export const VEIN_FRAMEWORK_FILES: FrameworkFile[] = [
+  ...CORE_VEIN_FILES,
+  ...VEIN_PLUGIN_FILES,
+  ...VEIN_NATIVE_AND_CI_FILES,
 ];

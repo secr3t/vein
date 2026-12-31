@@ -13,8 +13,13 @@ members = [
 ]
 
 [permissions]
-# Blood 컴파일러는 extern service FFI 사용 패키지를 매니페스트에 명시하도록 요구합니다.
+# Blood 컴파일러는 extern service FFI 사용 패키지를 매니페스트에 명시하도록 강제합니다.
+# vein-core는 순수 Blood로 유지하고, OS ABI 바인딩은 tao/wry/plugins로 격리합니다.
 ffi = ["packages/vein-tao", "packages/vein-wry", "packages/vein-plugins"]
+
+[native]
+cmake_dir = "native"
+static_lib = "vein_native"
 
 [profile.release]
 opt_level = 3

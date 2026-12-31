@@ -1,0 +1,82 @@
+module vein.plugins.deep_link
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+import vein.event.{EventBus}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct DeepLinkPayload {
+    pub url: str,
+    pub scheme: str,
+    pub path: str,
+}
+
+pub extern service NativeInstanceSys {
+    fn acquire_instance_lock(app_id: str) -> u8 = "vein_instance_acquire_lock"
+    fn register_uri_scheme(scheme: str) -> u8 = "vein_deep_link_register_scheme"
+}
+
+pub struct SingleInstancePlugin {
+    pub app_id: str,
+}
+
+impl SingleInstancePlugin {
+    pub fn init(app_id: str) -> SingleInstancePlugin {
+        SingleInstancePlugin { app_id }
+    }
+
+    pub fn ensure_primary(self, incoming_args: [str]) -> bool
+        needs { NativeInstanceSys, vein.event.EventBus }
+    {
+        let acquired = NativeInstanceSys.acquire_instance_lock(self.app_id)
+        if acquired == 0 {
+            vein.event.EventBus.emit("single-instance", std.json.encode(incoming_args))
+            false
+        } else {
+            true
+        }
+    }
+}
+
+pub struct DeepLinkPlugin {
+    pub scheme: str,
+}
+
+impl DeepLinkPlugin {
+    pub fn init(scheme: str) -> DeepLinkPlugin {
+        DeepLinkPlugin { scheme }
+    }
+}
+
+impl Plugin for DeepLinkPlugin {
+    fn name(self) -> str { "vein-plugin-deep-link" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:deep-link|open",
+            required_permission: "deep-link:default",
+            declared_effects: ["vein.plugins.deep_link.NativeInstanceSys", "vein.event.EventBus"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ url: str }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "url 필드가 필요합니다." }
+                let parsed = dispatch_deep_link(self.scheme, req.url)?
+                std.json.encode(parsed)
+            },
+        })
+    }
+}
+
+pub fn dispatch_deep_link(expected_scheme: str, url: str) -> DeepLinkPayload
+    needs { NativeInstanceSys, vein.event.EventBus }
+    fails { IpcError }
+{
+    let prefix = "${expected_scheme}://"
+    if !url.starts_with(prefix) {
+        fail IpcError.HandlerFailed { code: "INVALID_SCHEME", message: "허용되지 않은 딥링크 스킴입니다." }
+    }
+    let _ = NativeInstanceSys.register_uri_scheme(expected_scheme)
+    let path = url.trim_prefix(prefix)
+    let payload = DeepLinkPayload { url, scheme: expected_scheme, path }
+    vein.event.EventBus.emit("deep-link:new-url", std.json.encode(payload))
+    payload
+}

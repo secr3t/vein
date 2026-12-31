@@ -24,6 +24,10 @@ const LANGUAGE_LABELS: Record<string, string> = {
   json: 'JSON',
   toml: 'TOML',
   markdown: 'Markdown',
+  c: 'C / Obj-C / C++',
+  yaml: 'YAML',
+  swift: 'Swift (iOS)',
+  kotlin: 'Kotlin (Android)',
 };
 
 export function WorkspaceView({
@@ -94,7 +98,9 @@ export function WorkspaceView({
           <span aria-hidden="true">·</span>
           <span className="whitespace-nowrap">@command {report.commands.length}개</span>
           <span aria-hidden="true">·</span>
-          <span className="whitespace-nowrap">extern service {report.externServices.length}개</span>
+          <span className="whitespace-nowrap">
+            C ABI {report.nativeAbiCoverage.verifiedSymbols}/{report.nativeAbiCoverage.totalSymbols}
+          </span>
           <span aria-hidden="true">·</span>
           <span
             className={`whitespace-nowrap ${
@@ -311,7 +317,8 @@ export function WorkspaceView({
             {report.diagnostics.length === 0 ? (
               <div className="px-4 py-5 text-sm text-emerald-800 bg-emerald-50/40">
                 모든 Blood 모듈({report.checkedFiles}개)의 <span className="font-mono">needs</span> 이펙트 경계,{' '}
-                <span className="font-mono">extern service</span> FFI 매니페스트 및 ACL 정책 검사를 오류 없이 통과했습니다.
+                <span className="font-mono">vein_abi.h</span> 및 3개 OS 네이티브 브릿지 C ABI({report.nativeAbiCoverage.verifiedSymbols}/{report.nativeAbiCoverage.totalSymbols} 심볼),{' '}
+                ACL 정책 검사를 오류 없이 통과했습니다.
               </div>
             ) : (
               <ul className="divide-y divide-slate-100">

@@ -54,3 +54,15 @@ pub extern service UnauthorizedNative {
   const report = analyzeWorkspace(files);
   assert.ok(report.diagnostics.some((d) => d.code === 'E0501' && d.message.includes('UnauthorizedNative')));
 });
+
+test('verifies 100% C ABI symbol coverage across vein_abi.h and OS native shims', () => {
+  const files = buildFileMap();
+  const report = analyzeWorkspace(files);
+  assert.ok(report.nativeAbiCoverage.totalSymbols >= 14);
+  assert.equal(report.nativeAbiCoverage.verifiedSymbols, report.nativeAbiCoverage.totalSymbols);
+
+  // Removing a symbol from Linux shim must trigger E0502
+  files['native/linux/vein_linux.c'] = files['native/linux/vein_linux.c'].replace('vein_tray_create', 'removed_fn');
+  const broken = analyzeWorkspace(files);
+  assert.ok(broken.diagnostics.some((d) => d.code === 'E0502' && d.message.includes('vein_tray_create')));
+});

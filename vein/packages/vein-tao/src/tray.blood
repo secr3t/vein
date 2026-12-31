@@ -1,0 +1,49 @@
+module vein.tao.tray
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct MenuItem {
+    pub id: str,
+    pub label: str,
+}
+
+@derive(Copy, std.Eq, std.Show)
+pub struct TrayHandle {
+    pub raw_id: u64,
+    pub id: str,
+}
+
+pub extern service NativeTraySys {
+    fn create_tray(id: str, tooltip: str) -> u64 = "vein_tray_create"
+    fn set_menu_json(tray_id: u64, menu_json: str) -> () = "vein_tray_set_menu_json"
+    fn destroy_tray(tray_id: u64) -> () = "vein_tray_destroy"
+}
+
+pub struct TrayIconBuilder {
+    id: str,
+    tooltip: str,
+    items: [MenuItem],
+}
+
+impl TrayIconBuilder {
+    pub fn with_id(id: str) -> TrayIconBuilder {
+        TrayIconBuilder { id, tooltip: "", items: [] }
+    }
+
+    pub fn tooltip(mut self, text: str) -> TrayIconBuilder {
+        self.tooltip = text
+        self
+    }
+
+    pub fn menu(mut self, items: [MenuItem]) -> TrayIconBuilder {
+        self.items = items
+        self
+    }
+
+    pub fn build(self) -> TrayHandle
+        needs { NativeTraySys }
+    {
+        let raw_id = NativeTraySys.create_tray(self.id, self.tooltip)
+        NativeTraySys.set_menu_json(raw_id, std.json.encode(self.items))
+        TrayHandle { raw_id, id: self.id }
+    }
+}

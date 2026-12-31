@@ -35,7 +35,7 @@ pub enum WindowEvent {
     IpcMessage { window_label: str, raw_json: str },
 }
 
-// Blood extern service로 플랫폼 C 심볼(libvein_tao)을 명시적 이펙트로 캡슐화합니다.
+// native/include/vein_abi.h 심볼과 1:1 매핑되는 Blood extern service
 pub extern service NativeWindowSys {
     fn loop_create() -> u64 = "vein_tao_loop_create"
     fn create_window(loop_id: u64, title: str, desc: NativeWindowDesc) -> u64 = "vein_tao_window_new"

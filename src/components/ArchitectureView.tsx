@@ -67,11 +67,74 @@ const PARITY_ROWS: Array<{
     filePath: 'packages/vein-api-js/index.ts',
   },
   {
-    subsystem: 'CLI · 네이티브 번들러',
-    tauriRust: 'cargo tauri dev / build',
-    veinBlood: 'vein-cli · blood check / test / build (dmg·msi·AppImage)',
-    benefit: 'Blood 증분 체크와 MemFs 테스트 게이트 통과 후 경량 네이티브 바이너리 생성',
-    filePath: 'packages/vein-cli/src/main.blood',
+    subsystem: 'OS 네이티브 C ABI 브릿지',
+    tauriRust: 'objc2 / windows-rs / webkit2gtk-rs 크레이트',
+    veinBlood: 'native/include/vein_abi.h + macOS(.m)·Windows(.cpp)·Linux(.c)',
+    benefit: '단일 C ABI 헤더와 CMake로 3개 OS 네이티브 WebView·윈도우·다이얼로그를 직접 정적 링크',
+    filePath: 'native/include/vein_abi.h',
+  },
+  {
+    subsystem: '시스템 트레이 · 네이티브 메뉴',
+    tauriRust: 'tauri::tray::TrayIconBuilder / tauri::menu',
+    veinBlood: 'vein-tao/src/tray.blood · NativeTraySys',
+    benefit: 'NSStatusItem / Shell_NotifyIcon / AppIndicator를 단일 FFI 인터페이스로 통합',
+    filePath: 'packages/vein-tao/src/tray.blood',
+  },
+  {
+    subsystem: '스트리밍 Channel<T> · Raw IPC',
+    tauriRust: 'tauri::ipc::Channel<T> / Response::Raw',
+    veinBlood: 'vein-core/src/ipc.blood · Channel<T> + IpcBody.RawBytes',
+    benefit: '대용량 바이너리 및 단계별 진행률을 JSON 직렬화 오버헤드 없이 스트리밍',
+    filePath: 'packages/vein-core/src/ipc.blood',
+  },
+  {
+    subsystem: '모바일 타깃 (iOS / Android)',
+    tauriRust: 'tauri::mobile_entry_point + capabilities/mobile.json',
+    veinBlood: 'vein-core/src/mobile.blood · @mobile_entry + mobile.json',
+    benefit: '플랫폼별 capability 격리로 모바일에서 데스크톱 전용 트레이·멀티윈도우 권한 자동 차단',
+    filePath: 'packages/vein-core/src/mobile.blood',
+  },
+  {
+    subsystem: '자동 업데이터 · 서명 검증',
+    tauriRust: 'tauri-plugin-updater (Minisign Ed25519)',
+    veinBlood: 'vein-plugins/src/updater.blood · Channel<DownloadEvent>',
+    benefit: 'Ed25519 서명 검증과 스트리밍 다운로드 진행률을 Blood fails 타입으로 강제',
+    filePath: 'packages/vein-plugins/src/updater.blood',
+  },
+  {
+    subsystem: '딥링크 · 싱글 인스턴스',
+    tauriRust: 'tauri-plugin-deep-link + single-instance',
+    veinBlood: 'vein-plugins/src/deep_link.blood · NativeInstanceSys',
+    benefit: 'OS 뮤텍스/flock 락과 vein-notes:// URI 이벤트를 EventBus로 단일 인스턴스 전달',
+    filePath: 'packages/vein-plugins/src/deep_link.blood',
+  },
+  {
+    subsystem: '단축키 · 클립보드 · 알림',
+    tauriRust: 'global-shortcut + clipboard-manager + notification',
+    veinBlood: 'vein-plugins/src/desktop_ext.blood · NativeDesktopExtSys',
+    benefit: '21개 C ABI 심볼로 macOS·Windows·Linux 전역 단축키와 클립보드를 일관 제어',
+    filePath: 'packages/vein-plugins/src/desktop_ext.blood',
+  },
+  {
+    subsystem: 'KV Store · 스코프 HTTP',
+    tauriRust: 'tauri-plugin-store + tauri-plugin-http',
+    veinBlood: 'vein-plugins/src/store_http.blood · scopes.http ACL',
+    benefit: 'MemFs 기반 결정론적 스토어 테스트와 HTTP URL allow/deny(SSRF 차단) 동시 적용',
+    filePath: 'packages/vein-plugins/src/store_http.blood',
+  },
+  {
+    subsystem: '모바일 Swift / Kotlin 브릿지',
+    tauriRust: 'Tauri.swift (iOS) + TauriActivity.kt (Android)',
+    veinBlood: 'native/ios/VeinMobileBridge.swift + android/VeinMobileBridge.kt',
+    benefit: 'iOS WKWebView @_cdecl 및 Android JNI libvein_app.so로 모바일 런타임 직접 연결',
+    filePath: 'native/ios/VeinMobileBridge.swift',
+  },
+  {
+    subsystem: 'CLI 스캐폴딩 · 3-OS CI/CD',
+    tauriRust: 'cargo tauri build --runner cargo-xwin + tauri-action',
+    veinBlood: 'vein-cli (vein add command/plugin + xwin NSIS) + release.yml',
+    benefit: '새 @command/VeinPlugin 코드와 ACL 권한을 자동 생성하고 3-OS CI 매트릭스로 릴리스',
+    filePath: '.github/workflows/release.yml',
   },
 ];
 
@@ -133,10 +196,11 @@ export function ArchitectureView({
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-8">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Tauri ↔ Blood 1:1 아키텍처 및 권한 매트릭스
+          Tauri v2 ↔ Blood 1:1 아키텍처 및 권한 매트릭스
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Vein은 Tauri의 모든 핵심 계층을 <span className="font-mono text-slate-800">anomalyco/blood</span>의 소유권·이펙트·구조적 동시성 모델로 재설계했습니다.
+          Vein은 Tauri v2의 데스크톱·모바일·네이티브 C 브릿지·Channel IPC·크로스 빌드 계층을{' '}
+          <span className="font-mono text-slate-800">anomalyco/blood</span>의 소유권·이펙트·구조적 동시성 모델로 1:1 구현했습니다.
         </p>
       </div>
 
@@ -231,13 +295,22 @@ export function ArchitectureView({
                 <span className="font-mono">deny</span> 규칙은 항상 <span className="font-mono">allow</span> 규칙보다 우선합니다.
               </p>
             </div>
-            <button
-              type="button"
-              onClick={() => onOpenFile('capabilities/default.json')}
-              className="text-xs font-semibold text-red-700 hover:underline whitespace-nowrap cursor-pointer"
-            >
-              JSON 보기
-            </button>
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
+                onClick={() => onOpenFile('capabilities/default.json')}
+                className="text-xs font-semibold text-red-700 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                default.json
+              </button>
+              <button
+                type="button"
+                onClick={() => onOpenFile('capabilities/mobile.json')}
+                className="text-xs font-semibold text-slate-700 hover:text-red-700 hover:underline whitespace-nowrap cursor-pointer"
+              >
+                mobile.json
+              </button>
+            </div>
           </div>
 
           <form onSubmit={handleSubmitScope} className="flex flex-wrap items-center gap-2">

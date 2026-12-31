@@ -1,5 +1,5 @@
 {
-  "$schema": "https://vein.blood-lang.org/schema/v1/config.json",
+  "$schema": "https://vein.blood-lang.org/schema/v2/config.json",
   "productName": "Vein Notes",
   "version": "0.0.1",
   "identifier": "org.blood.vein.notes",
@@ -7,14 +7,20 @@
     "frontendDist": "./examples/notes-app/ui",
     "devUrl": "http://localhost:5173",
     "beforeDevCommand": "blood check --workspace",
-    "beforeBuildCommand": "blood test --provide std.sys.MemFs"
+    "beforeBuildCommand": "blood test --workspace"
   },
   "app": {
     "withGlobalVein": true,
+    "macOSPrivateApi": false,
+    "trayIcon": {
+      "id": "vein-main-tray",
+      "tooltip": "Vein Notes (Blood Native)",
+      "menuOnLeftClick": true
+    },
     "windows": [
       {
         "label": "main",
-        "title": "Vein Notes — Blood Desktop",
+        "title": "Vein Notes — Blood Desktop (Tauri v2)",
         "width": 980,
         "height": 640,
         "resizable": true,
@@ -24,12 +30,43 @@
     ],
     "security": {
       "csp": "default-src 'self' vein://localhost; script-src 'self'; style-src 'self' 'unsafe-inline'",
-      "capabilities": ["default"]
+      "capabilities": ["default", "mobile"]
     }
   },
   "bundle": {
     "active": true,
-    "targets": ["dmg", "msi", "appimage", "deb"],
-    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"]
+    "targets": "all",
+    "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"],
+    "macOS": {
+      "minimumSystemVersion": "15.0",
+      "frameworks": ["Cocoa", "WebKit", "UserNotifications"]
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper" },
+      "nsis": { "installMode": "currentUser", "languages": ["Korean", "English"] },
+      "wix": { "language": "ko-KR" }
+    },
+    "linux": {
+      "deb": { "depends": ["libwebkit2gtk-4.1-0", "libgtk-3-0"] },
+      "appimage": { "bundleMediaFramework": false }
+    },
+    "iOS": {
+      "minimumSystemVersion": "16.0"
+    },
+    "android": {
+      "minSdkVersion": 24
+    }
+  },
+  "plugins": {
+    "updater": {
+      "active": true,
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IFZFSU5WMg==",
+      "endpoints": ["https://releases.vein.blood-lang.org/{{target}}/{{arch}}/{{current_version}}"]
+    },
+    "deep-link": {
+      "desktop": {
+        "schemes": ["vein-notes"]
+      }
+    }
   }
 }

@@ -67,6 +67,68 @@ const TS_KEYWORDS = new Set([
   'boolean',
 ]);
 
+const C_KEYWORDS = new Set([
+  'typedef',
+  'struct',
+  'extern',
+  'static',
+  'const',
+  'void',
+  'return',
+  'if',
+  'else',
+  'while',
+  'for',
+  'uint8_t',
+  'uint16_t',
+  'uint32_t',
+  'uint64_t',
+  'int',
+  'char',
+  'nullptr',
+  'NULL',
+]);
+
+const SWIFT_KEYWORDS = new Set([
+  'import',
+  'final',
+  'class',
+  'struct',
+  'public',
+  'private',
+  'override',
+  'func',
+  'let',
+  'var',
+  'if',
+  'else',
+  'return',
+  'true',
+  'false',
+  'nil',
+]);
+
+const KOTLIN_KEYWORDS = new Set([
+  'package',
+  'import',
+  'class',
+  'inner',
+  'companion',
+  'object',
+  'init',
+  'private',
+  'external',
+  'override',
+  'fun',
+  'val',
+  'var',
+  'lateinit',
+  'return',
+  'true',
+  'false',
+  'as',
+]);
+
 function highlightLineTokens(line: string, language: FileLanguage): React.ReactNode {
   if (language === 'markdown') {
     if (line.startsWith('#')) {
@@ -78,16 +140,17 @@ function highlightLineTokens(line: string, language: FileLanguage): React.ReactN
     return <span className="text-slate-700">{line}</span>;
   }
 
-  // Comments
-  const commentPrefix = language === 'toml' ? '#' : '//';
-  if (language !== 'json') {
-    const trimmed = line.trimStart();
-    if (trimmed.startsWith(commentPrefix)) {
-      return <span className="text-slate-400">{line}</span>;
-    }
+  // Comments & preprocessor
+  const commentPrefix = language === 'toml' || language === 'yaml' ? '#' : '//';
+  const trimmed = line.trimStart();
+  if (language !== 'json' && trimmed.startsWith(commentPrefix)) {
+    return <span className="text-slate-400">{line}</span>;
+  }
+  if (language === 'c' && trimmed.startsWith('#')) {
+    return <span className="text-red-700 font-medium">{line}</span>;
   }
 
-  // Tokenize strings, attributes (@derive, @command, @repr, @export), keywords, numbers
+  // Tokenize strings, attributes (@derive, @command, @repr, @export, @interface), keywords, numbers
   const tokenRegex = /("(?:[^"\\]|\\.)*"|@[A-Za-z_][A-Za-z0-9_]*|\b[A-Za-z_][A-Za-z0-9_]*\b|\b\d+(?:\.\d+)?\b)/g;
   const parts: React.ReactNode[] = [];
   let lastIdx = 0;
@@ -119,14 +182,17 @@ function highlightLineTokens(line: string, language: FileLanguage): React.ReactN
       );
     } else if (
       (language === 'blood' && BLOOD_KEYWORDS.has(token)) ||
-      (language === 'typescript' && TS_KEYWORDS.has(token))
+      (language === 'typescript' && TS_KEYWORDS.has(token)) ||
+      (language === 'c' && C_KEYWORDS.has(token)) ||
+      (language === 'swift' && SWIFT_KEYWORDS.has(token)) ||
+      (language === 'kotlin' && KOTLIN_KEYWORDS.has(token))
     ) {
       parts.push(
         <span key={key++} className="text-indigo-700 font-medium">
           {token}
         </span>,
       );
-    } else if (/^[A-Z][A-Za-z0-9_]*$/.test(token) && language !== 'json') {
+    } else if (/^[A-Z][A-Za-z0-9_]*$/.test(token) && language !== 'json' && language !== 'yaml') {
       parts.push(
         <span key={key++} className="text-sky-800">
           {token}

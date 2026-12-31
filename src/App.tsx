@@ -14,9 +14,9 @@ import {
   WebViewEngine,
 } from './engine/veinRuntime';
 import { buildZipArchive } from './engine/zipBuilder';
-import { VEIN_FRAMEWORK_FILES } from './framework/veinFiles';
+import { FrameworkFile, VEIN_FRAMEWORK_FILES } from './framework/veinFiles';
 
-const STORAGE_KEY = 'vein_blood_workspace_v0_0_1';
+const STORAGE_KEY = 'vein_blood_workspace_v2_plugins';
 
 function buildDefaultFileMap(): Record<string, string> {
   const map: Record<string, string> = {};
@@ -57,6 +57,22 @@ export default function App() {
   }, [fileContents]);
 
   const report = useMemo(() => analyzeWorkspace(fileContents), [fileContents]);
+
+  const workspaceFilesMeta = useMemo<FrameworkFile[]>(() => {
+    const knownPaths = new Set(VEIN_FRAMEWORK_FILES.map((f) => f.path));
+    const extras: FrameworkFile[] = Object.keys(fileContents)
+      .filter((p) => !knownPaths.has(p))
+      .sort()
+      .map((path) => ({
+        path,
+        packageGroup: path.startsWith('packages/vein-plugins/') ? 'packages/vein-plugins' : 'Generated',
+        language: path.endsWith('.blood') ? 'blood' : path.endsWith('.ts') ? 'typescript' : 'json',
+        description: 'vein add CLI 스캐폴딩으로 생성된 사용자 모듈',
+        tauriEquivalent: 'custom plugin / command',
+        content: fileContents[path],
+      }));
+    return [...VEIN_FRAMEWORK_FILES, ...extras];
+  }, [fileContents]);
 
   const handleSelectFile = (path: string, line: number | null = null) => {
     setSelectedPath(path);
@@ -177,7 +193,7 @@ export default function App() {
 
   const handleResetRuntime = () => {
     const defaultTitle =
-      report.appConfig?.app?.windows?.[0]?.title ?? 'Vein Notes — Blood Desktop';
+      report.appConfig?.app?.windows?.[0]?.title ?? 'Vein Notes — Blood Desktop (Tauri v2)';
     setRuntime(createInitialRuntimeState(defaultTitle));
   };
 
@@ -205,7 +221,7 @@ export default function App() {
       <main className="flex-1">
         {activeTab === 'workspace' && (
           <WorkspaceView
-            filesMeta={VEIN_FRAMEWORK_FILES}
+            filesMeta={workspaceFilesMeta}
             fileContents={fileContents}
             originalContents={originalContents}
             selectedPath={selectedPath}
@@ -247,6 +263,8 @@ export default function App() {
             fileContents={fileContents}
             report={report}
             onDownloadZip={handleDownloadZip}
+            onApplyScaffoldFiles={(nextFiles) => setFileContents(nextFiles)}
+            onOpenWorkspaceFile={handleOpenFileFromArch}
           />
         )}
       </main>

@@ -1,7 +1,5 @@
 module vein.macros
 
-// Blood 컴파일 타임 매크로는 Rust proc_macro의 생명주기/토큰 복잡성 없이
-// 함수 시그니처의 needs { ... } 와 fails { ... } 절을 직접 검사하여 IPC 래퍼를 생성합니다.
 @derive(std.Show)
 pub struct CommandSignature {
     pub fn_name: str,

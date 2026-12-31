@@ -1,0 +1,90 @@
+module vein.plugins.desktop_ext
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+import vein.plugins.dialog.{NativeDialog}
+
+pub extern service NativeDesktopExtSys {
+    fn register_shortcut(accelerator: str) -> u8 = "vein_shortcut_register"
+    fn unregister_shortcut(accelerator: str) -> u8 = "vein_shortcut_unregister"
+    fn read_clipboard() -> str = "vein_clipboard_read"
+    fn write_clipboard(text: str) -> u8 = "vein_clipboard_write"
+}
+
+pub struct GlobalShortcutPlugin {}
+impl GlobalShortcutPlugin {
+    pub fn init() -> GlobalShortcutPlugin { GlobalShortcutPlugin {} }
+}
+
+impl Plugin for GlobalShortcutPlugin {
+    fn name(self) -> str { "vein-plugin-global-shortcut" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:global-shortcut|register",
+            required_permission: "global-shortcut:allow-register",
+            declared_effects: ["vein.plugins.desktop_ext.NativeDesktopExtSys"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ accelerator: str }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "accelerator 문자열이 필요합니다." }
+                let ok = NativeDesktopExtSys.register_shortcut(req.accelerator) != 0
+                std.json.encode(ok)
+            },
+        })
+    }
+}
+
+pub struct ClipboardPlugin {}
+impl ClipboardPlugin {
+    pub fn init() -> ClipboardPlugin { ClipboardPlugin {} }
+}
+
+impl Plugin for ClipboardPlugin {
+    fn name(self) -> str { "vein-plugin-clipboard-manager" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:clipboard-manager|read_text",
+                required_permission: "clipboard-manager:allow-read-text",
+                declared_effects: ["vein.plugins.desktop_ext.NativeDesktopExtSys"],
+                invoke_fn: fn(_raw) {
+                    std.json.encode(NativeDesktopExtSys.read_clipboard())
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:clipboard-manager|write_text",
+                required_permission: "clipboard-manager:allow-write-text",
+                declared_effects: ["vein.plugins.desktop_ext.NativeDesktopExtSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ text: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "text 필드가 필요합니다." }
+                    let ok = NativeDesktopExtSys.write_clipboard(req.text) != 0
+                    std.json.encode(ok)
+                },
+            })
+    }
+}
+
+pub struct NotificationPlugin {}
+impl NotificationPlugin {
+    pub fn init() -> NotificationPlugin { NotificationPlugin {} }
+}
+
+impl Plugin for NotificationPlugin {
+    fn name(self) -> str { "vein-plugin-notification" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:notification|send",
+            required_permission: "notification:allow-send",
+            declared_effects: ["vein.plugins.dialog.NativeDialog"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ title: str, body: str }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "title, body 필드가 필요합니다." }
+                let sent = NativeDialog.send_notification(req.title, req.body) != 0
+                std.json.encode(sent)
+            },
+        })
+    }
+}
