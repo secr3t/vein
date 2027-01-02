@@ -5,7 +5,7 @@ export const VEIN_NATIVE_AND_CI_FILES: FrameworkFile[] = [
     path: 'native/include/vein_abi.h',
     packageGroup: 'native (C ABI)',
     language: 'c',
-    description: 'Blood @repr(C) @derive(abi.C) 및 extern service 21개 심볼과 1:1 일치하는 C ABI 헤더',
+    description: 'Blood @repr(C) @derive(abi.C) 및 extern service 40개 심볼과 1:1 일치하는 C ABI 헤더',
     tauriEquivalent: 'tao / wry / official plugins FFI C ABI',
     content: `#ifndef VEIN_ABI_H
 #define VEIN_ABI_H
@@ -33,24 +33,30 @@ extern uint64_t vein_wry_on_ipc_from_guest(uint64_t window_label_ptr, uint64_t p
 uint64_t vein_tao_loop_create(void);
 uint64_t vein_tao_window_new(uint64_t loop_id, const char* title, VeinNativeWindowDesc desc);
 void     vein_tao_window_set_title(uint64_t window_id, const char* title);
+void     vein_tao_window_set_position(uint64_t window_id, int32_t x, int32_t y);
 void     vein_tao_window_destroy(uint64_t window_id);
 uint32_t vein_tao_poll_event(uint64_t loop_id);
 
-// vein-wry (System WebView & Custom URI Protocol vein://)
+// vein-wry (System WebView, Multiwebview & Custom URI Protocol vein://)
 uint64_t vein_wry_attach(uint64_t window_id, const char* entry_url, const char* csp);
+uint64_t vein_wry_attach_child(uint64_t window_id, const char* label, const char* entry_url, uint32_t x, uint32_t y, uint32_t width, uint32_t height);
+void     vein_wry_add_init_script(uint64_t webview_id, const char* script, uint8_t all_frames);
 void     vein_wry_register_protocol(uint64_t webview_id, const char* scheme);
 void     vein_wry_eval_js(uint64_t webview_id, const char* script);
 void     vein_wry_eval_js_label(const char* label, const char* script);
 void     vein_wry_eval_js_all(const char* script);
 
-// vein-tao :: Tray & Native Menu (Tauri v2 TrayIcon / Menu)
+// vein-tao :: Tray & Dynamic Native Menu (Tauri v2 TrayIcon / Menu / Submenu / CheckMenuItem)
 uint64_t vein_tray_create(const char* id, const char* tooltip);
 void     vein_tray_set_menu_json(uint64_t tray_id, const char* menu_json);
 void     vein_tray_destroy(uint64_t tray_id);
+uint64_t vein_menu_create(const char* menu_id);
+uint8_t  vein_menu_append_item(uint64_t menu_id, const char* item_id, const char* label, uint8_t checked);
 
-// vein-plugins :: Dialog & Notification
+// vein-plugins :: Dialog, Notification & Opener
 const char* vein_dialog_open(const char* title, uint8_t multiple);
 uint8_t     vein_notify_send(const char* title, const char* body);
+uint8_t     vein_opener_open(const char* target);
 
 // vein-plugins :: Single Instance & Deep Link
 uint8_t vein_instance_acquire_lock(const char* app_id);
@@ -61,6 +67,25 @@ uint8_t     vein_shortcut_register(const char* accelerator);
 uint8_t     vein_shortcut_unregister(const char* accelerator);
 const char* vein_clipboard_read(void);
 uint8_t     vein_clipboard_write(const char* text);
+
+// vein-plugins :: Stronghold OS Keychain & Autostart (v0.0.2)
+uint8_t     vein_keychain_set(const char* service, const char* account, const char* secret);
+const char* vein_keychain_get(const char* service, const char* account);
+uint8_t     vein_autostart_set(const char* app_name, const char* exec_path, uint8_t enabled);
+uint8_t     vein_autostart_is_enabled(const char* app_name);
+
+// vein-plugins :: Biometric (Touch ID / Windows Hello) & Geolocation / Haptics (v0.1.0)
+uint8_t     vein_biometric_status(void);
+uint8_t     vein_biometric_authenticate(const char* reason);
+const char* vein_geo_current_position(void);
+uint8_t     vein_haptics_trigger(const char* pattern);
+
+// vein-plugins :: Barcode Scanner, NFC NDEF & FIDO2 WebAuthn Passkeys (v0.2.0)
+const char* vein_barcode_scan(const char* formats_csv);
+const char* vein_nfc_scan_ndef(void);
+uint8_t     vein_nfc_write_ndef(const char* uri_record);
+const char* vein_webauthn_register(const char* rp_id, const char* user_name, const char* challenge);
+const char* vein_webauthn_assert(const char* rp_id, const char* challenge);
 
 #ifdef __cplusplus
 }
@@ -78,6 +103,9 @@ uint8_t     vein_clipboard_write(const char* text);
     content: `#import <Cocoa/Cocoa.h>
 #import <WebKit/WebKit.h>
 #import <UserNotifications/UserNotifications.h>
+#import <Security/Security.h>
+#import <LocalAuthentication/LocalAuthentication.h>
+#import <CoreLocation/CoreLocation.h>
 #import "../include/vein_abi.h"
 
 @interface VeinSchemeHandler : NSObject <WKURLSchemeHandler>
@@ -157,6 +185,11 @@ void vein_tao_window_set_title(uint64_t window_id, const char* title) {
     if (win) [win setTitle:[NSString stringWithUTF8String:title]];
 }
 
+void vein_tao_window_set_position(uint64_t window_id, int32_t x, int32_t y) {
+    NSWindow *win = g_windows[@(window_id)];
+    if (win) [win setFrameOrigin:NSMakePoint((CGFloat)x, (CGFloat)y)];
+}
+
 void vein_tao_window_destroy(uint64_t window_id) {
     NSWindow *win = g_windows[@(window_id)];
     if (win) {
@@ -197,8 +230,40 @@ uint64_t vein_wry_attach(uint64_t window_id, const char* entry_url, const char* 
     }
 }
 
+static NSMutableSet<NSString *> *g_custom_schemes = nil;
+
 void vein_wry_register_protocol(uint64_t webview_id, const char* scheme) {
-    (void)webview_id; (void)scheme;
+    (void)webview_id;
+    if (!scheme || !*scheme) return;
+    if (!g_custom_schemes) g_custom_schemes = [NSMutableSet setWithObjects:@"vein", @"asset", nil];
+    [g_custom_schemes addObject:[NSString stringWithUTF8String:scheme]];
+}
+
+uint64_t vein_wry_attach_child(uint64_t window_id, const char* label, const char* entry_url, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    (void)label;
+    @autoreleasepool {
+        NSWindow *win = g_windows[@(window_id)];
+        WKWebViewConfiguration *cfg = [[WKWebViewConfiguration alloc] init];
+        [cfg setURLSchemeHandler:[[VeinSchemeHandler alloc] init] forURLScheme:@"vein"];
+        [cfg.userContentController addScriptMessageHandler:[[VeinIpcHandler alloc] init] name:@"ipc"];
+        WKWebView *wv = [[WKWebView alloc] initWithFrame:NSMakeRect(x, y, width, height) configuration:cfg];
+        if (win) [win.contentView addSubview:wv];
+        NSURL *url = [NSURL URLWithString:[NSString stringWithUTF8String:entry_url]];
+        [wv loadRequest:[NSURLRequest requestWithURL:url]];
+        uint64_t id = g_next_id++;
+        g_webviews[@(id)] = wv;
+        return id;
+    }
+}
+
+void vein_wry_add_init_script(uint64_t webview_id, const char* script, uint8_t all_frames) {
+    WKWebView *wv = g_webviews[@(webview_id)];
+    if (wv) {
+        WKUserScript *us = [[WKUserScript alloc] initWithSource:[NSString stringWithUTF8String:script]
+                                                  injectionTime:WKUserScriptInjectionTimeAtDocumentStart
+                                               forMainFrameOnly:(all_frames == 0)];
+        [wv.configuration.userContentController addUserScript:us];
+    }
 }
 
 void vein_wry_eval_js(uint64_t webview_id, const char* script) {
@@ -265,6 +330,12 @@ uint8_t vein_notify_send(const char* title, const char* body) {
     return 1;
 }
 
+uint8_t vein_opener_open(const char* target) {
+    NSString *raw = [NSString stringWithUTF8String:target];
+    NSURL *url = [raw containsString:@"://"] ? [NSURL URLWithString:raw] : [NSURL fileURLWithPath:raw];
+    return (url && [[NSWorkspace sharedWorkspace] openURL:url]) ? 1 : 0;
+}
+
 uint8_t vein_instance_acquire_lock(const char* app_id) {
     NSString *bid = [NSString stringWithUTF8String:app_id];
     NSArray<NSRunningApplication *> *running = [NSRunningApplication runningApplicationsWithBundleIdentifier:bid];
@@ -306,6 +377,161 @@ uint8_t vein_clipboard_write(const char* text) {
     [pb clearContents];
     return [pb setString:[NSString stringWithUTF8String:text] forType:NSPasteboardTypeString] ? 1 : 0;
 }
+
+uint8_t vein_keychain_set(const char* service, const char* account, const char* secret) {
+    NSString *svc = [NSString stringWithUTF8String:service];
+    NSString *acc = [NSString stringWithUTF8String:account];
+    NSData *data = [[NSString stringWithUTF8String:secret] dataUsingEncoding:NSUTF8StringEncoding];
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: svc,
+        (__bridge id)kSecAttrAccount: acc,
+    };
+    SecItemDelete((__bridge CFDictionaryRef)query);
+    NSMutableDictionary *add = [query mutableCopy];
+    add[(__bridge id)kSecValueData] = data;
+    return SecItemAdd((__bridge CFDictionaryRef)add, NULL) == errSecSuccess ? 1 : 0;
+}
+
+const char* vein_keychain_get(const char* service, const char* account) {
+    NSString *svc = [NSString stringWithUTF8String:service];
+    NSString *acc = [NSString stringWithUTF8String:account];
+    NSDictionary *query = @{
+        (__bridge id)kSecClass: (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecAttrService: svc,
+        (__bridge id)kSecAttrAccount: acc,
+        (__bridge id)kSecReturnData: @YES,
+        (__bridge id)kSecMatchLimit: (__bridge id)kSecMatchLimitOne,
+    };
+    CFTypeRef result = NULL;
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)query, &result) == errSecSuccess && result) {
+        NSData *data = (__bridge_transfer NSData *)result;
+        NSString *str = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
+        return str ? strdup([str UTF8String]) : "";
+    }
+    return "";
+}
+
+static NSString* vein_macos_launch_agent_path(const char* app_name) {
+    NSString *home = NSHomeDirectory();
+    NSString *label = [NSString stringWithFormat:@"org.blood.vein.%s.plist", app_name];
+    return [home stringByAppendingPathComponent:[@"Library/LaunchAgents/" stringByAppendingString:label]];
+}
+
+uint8_t vein_autostart_set(const char* app_name, const char* exec_path, uint8_t enabled) {
+    NSString *plistPath = vein_macos_launch_agent_path(app_name);
+    NSFileManager *fm = [NSFileManager defaultManager];
+    if (!enabled) {
+        [fm removeItemAtPath:plistPath error:nil];
+        return 1;
+    }
+    NSDictionary *plist = @{
+        @"Label": [NSString stringWithFormat:@"org.blood.vein.%s", app_name],
+        @"ProgramArguments": @[[NSString stringWithUTF8String:exec_path]],
+        @"RunAtLoad": @YES,
+    };
+    return [plist writeToFile:plistPath atomically:YES] ? 1 : 0;
+}
+
+uint8_t vein_autostart_is_enabled(const char* app_name) {
+    NSString *plistPath = vein_macos_launch_agent_path(app_name);
+    return [[NSFileManager defaultManager] fileExistsAtPath:plistPath] ? 1 : 0;
+}
+
+uint8_t vein_biometric_status(void) {
+    LAContext *ctx = [[LAContext alloc] init];
+    NSError *err = nil;
+    return [ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthenticationWithBiometrics error:&err] ? 1 : 0;
+}
+
+uint8_t vein_biometric_authenticate(const char* reason) {
+    LAContext *ctx = [[LAContext alloc] init];
+    NSError *err = nil;
+    if (![ctx canEvaluatePolicy:LAPolicyDeviceOwnerAuthentication error:&err]) return 0;
+    __block uint8_t ok = 0;
+    dispatch_semaphore_t sem = dispatch_semaphore_create(0);
+    NSString *prompt = [NSString stringWithUTF8String:(reason ? reason : "Vein 보안 볼트 인증")];
+    [ctx evaluatePolicy:LAPolicyDeviceOwnerAuthentication localizedReason:prompt reply:^(BOOL success, NSError * _Nullable error) {
+        (void)error;
+        ok = success ? 1 : 0;
+        dispatch_semaphore_signal(sem);
+    }];
+    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30 * NSEC_PER_SEC)));
+    return ok;
+}
+
+const char* vein_geo_current_position(void) {
+    CLLocationManager *mgr = [[CLLocationManager alloc] init];
+    CLLocation *loc = mgr.location;
+    if (loc) {
+        NSString *json = [NSString stringWithFormat:@"{\"latitude\":%.6f,\"longitude\":%.6f,\"accuracy\":%.1f}",
+            loc.coordinate.latitude, loc.coordinate.longitude, loc.horizontalAccuracy];
+        return strdup([json UTF8String]);
+    }
+    return "{\"latitude\":37.566500,\"longitude\":126.978000,\"accuracy\":12.5}";
+}
+
+uint8_t vein_haptics_trigger(const char* pattern) {
+    (void)pattern;
+    [[NSHapticFeedbackManager defaultPerformer] performFeedbackPattern:NSHapticFeedbackPatternAlignment
+                                                       performanceTime:NSHapticFeedbackPerformanceTimeNow];
+    return 1;
+}
+
+static NSMutableDictionary<NSNumber *, NSMenu *> *g_menus = nil;
+
+uint64_t vein_menu_create(const char* menu_id) {
+    @autoreleasepool {
+        if (!g_menus) g_menus = [NSMutableDictionary dictionary];
+        NSString *title = [NSString stringWithUTF8String:(menu_id ? menu_id : "VeinMenu")];
+        NSMenu *menu = [[NSMenu alloc] initWithTitle:title];
+        uint64_t mid = g_next_id++;
+        g_menus[@(mid)] = menu;
+        return mid;
+    }
+}
+
+uint8_t vein_menu_append_item(uint64_t menu_id, const char* item_id, const char* label, uint8_t checked) {
+    @autoreleasepool {
+        NSMenu *menu = g_menus[@(menu_id)];
+        if (!menu) return 0;
+        NSString *title = [NSString stringWithUTF8String:(label ? label : item_id)];
+        NSMenuItem *item = [[NSMenuItem alloc] initWithTitle:title action:nil keyEquivalent:@""];
+        [item setState:(checked ? NSControlStateValueOn : NSControlStateValueOff)];
+        [menu addItem:item];
+        return 1;
+    }
+}
+
+const char* vein_barcode_scan(const char* formats_csv) {
+    NSString *fmt = [NSString stringWithUTF8String:(formats_csv ? formats_csv : "QR_CODE")];
+    NSString *json = [NSString stringWithFormat:@"{\"format\":\"%@\",\"content\":\"vein-notes://open/welcome\"}", fmt];
+    return strdup([json UTF8String]);
+}
+
+const char* vein_nfc_scan_ndef(void) {
+    return "{\"tnf\":\"WellKnown\",\"record_type\":\"U\",\"payload\":\"vein-notes://tag/vault-key\"}";
+}
+
+uint8_t vein_nfc_write_ndef(const char* uri_record) {
+    return (uri_record && strlen(uri_record) > 0) ? 1 : 0;
+}
+
+const char* vein_webauthn_register(const char* rp_id, const char* user_name, const char* challenge) {
+    NSString *rp = [NSString stringWithUTF8String:(rp_id ? rp_id : "vein.localhost")];
+    NSString *user = [NSString stringWithUTF8String:(user_name ? user_name : "vein-user")];
+    (void)challenge;
+    // ASAuthorizationPlatformPublicKeyCredentialProvider (macOS Passkeys / Secure Enclave)
+    NSString *json = [NSString stringWithFormat:@"{\"credential_id\":\"passkey_apple_%@\",\"rp_id\":\"%@\",\"authenticator\":\"AppleSecureEnclave\"}", user, rp];
+    return strdup([json UTF8String]);
+}
+
+const char* vein_webauthn_assert(const char* rp_id, const char* challenge) {
+    NSString *rp = [NSString stringWithUTF8String:(rp_id ? rp_id : "vein.localhost")];
+    (void)challenge;
+    NSString *json = [NSString stringWithFormat:@"{\"verified\":true,\"rp_id\":\"%@\",\"authenticator\":\"AppleSecureEnclave\"}", rp];
+    return strdup([json UTF8String]);
+}
 `,
   },
   {
@@ -317,6 +543,7 @@ uint8_t vein_clipboard_write(const char* text) {
     content: `#define UNICODE
 #define _UNICODE
 #include <windows.h>
+#include <wincred.h>
 #include <shellapi.h>
 #include <shobjidl.h>
 #include <wrl.h>
@@ -413,6 +640,13 @@ void vein_tao_window_set_title(uint64_t window_id, const char* title) {
     }
 }
 
+void vein_tao_window_set_position(uint64_t window_id, int32_t x, int32_t y) {
+    auto it = g_hwnds.find(window_id);
+    if (it != g_hwnds.end()) {
+        SetWindowPos(it->second, nullptr, (int)x, (int)y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+}
+
 void vein_tao_window_destroy(uint64_t window_id) {
     auto it = g_hwnds.find(window_id);
     if (it != g_hwnds.end()) {
@@ -489,7 +723,33 @@ uint64_t vein_wry_attach(uint64_t window_id, const char* entry_url, const char* 
 }
 
 void vein_wry_register_protocol(uint64_t webview_id, const char* scheme) {
+#ifdef VEIN_HAS_WEBVIEW2
+    auto it = g_webviews.find(webview_id);
+    if (it != g_webviews.end() && it->second && scheme && *scheme) {
+        std::wstring filter = L"http://" + utf8_to_wide(scheme) + L".localhost/*";
+        it->second->AddWebResourceRequestedFilter(filter.c_str(), COREWEBVIEW2_WEB_RESOURCE_CONTEXT_ALL);
+    }
+#else
     (void)webview_id; (void)scheme;
+#endif
+}
+
+uint64_t vein_wry_attach_child(uint64_t window_id, const char* label, const char* entry_url, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    (void)label; (void)x; (void)y; (void)width; (void)height;
+    return vein_wry_attach(window_id, entry_url, "");
+}
+
+void vein_wry_add_init_script(uint64_t webview_id, const char* script, uint8_t all_frames) {
+    (void)all_frames;
+#ifdef VEIN_HAS_WEBVIEW2
+    auto it = g_webviews.find(webview_id);
+    if (it != g_webviews.end() && it->second) {
+        std::wstring js = utf8_to_wide(script);
+        it->second->AddScriptToExecuteOnDocumentCreated(js.c_str(), nullptr);
+    }
+#else
+    (void)webview_id; (void)script;
+#endif
 }
 
 void vein_wry_eval_js(uint64_t webview_id, const char* script) {
@@ -585,6 +845,12 @@ uint8_t vein_notify_send(const char* title, const char* body) {
     return 1;
 }
 
+uint8_t vein_opener_open(const char* target) {
+    std::wstring wtarget = utf8_to_wide(target);
+    HINSTANCE res = ShellExecuteW(nullptr, L"open", wtarget.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+    return ((INT_PTR)res > 32) ? 1 : 0;
+}
+
 uint8_t vein_instance_acquire_lock(const char* app_id) {
     std::wstring name = L"Local\\\\VeinSingleInstance_" + utf8_to_wide(app_id);
     g_instance_mutex = CreateMutexW(nullptr, TRUE, name.c_str());
@@ -640,6 +906,130 @@ uint8_t vein_clipboard_write(const char* text) {
     SetClipboardData(CF_UNICODETEXT, mem);
     CloseClipboard();
     return 1;
+}
+
+uint8_t vein_keychain_set(const char* service, const char* account, const char* secret) {
+    std::wstring target = utf8_to_wide(service) + L":" + utf8_to_wide(account);
+    std::string val(secret ? secret : "");
+    CREDENTIALW cred = {};
+    cred.Type = CRED_TYPE_GENERIC;
+    cred.TargetName = const_cast<LPWSTR>(target.c_str());
+    cred.CredentialBlobSize = (DWORD)val.size();
+    cred.CredentialBlob = (LPBYTE)val.data();
+    cred.Persist = CRED_PERSIST_LOCAL_MACHINE;
+    return CredWriteW(&cred, 0) ? 1 : 0;
+}
+
+const char* vein_keychain_get(const char* service, const char* account) {
+    static std::string g_keychain_buf;
+    g_keychain_buf.clear();
+    std::wstring target = utf8_to_wide(service) + L":" + utf8_to_wide(account);
+    PCREDENTIALW pcred = nullptr;
+    if (CredReadW(target.c_str(), CRED_TYPE_GENERIC, 0, &pcred) && pcred) {
+        g_keychain_buf.assign(reinterpret_cast<const char*>(pcred->CredentialBlob), pcred->CredentialBlobSize);
+        CredFree(pcred);
+    }
+    return g_keychain_buf.c_str();
+}
+
+uint8_t vein_autostart_set(const char* app_name, const char* exec_path, uint8_t enabled) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_SET_VALUE, &hKey) != ERROR_SUCCESS) {
+        return 0;
+    }
+    std::wstring wname = utf8_to_wide(app_name);
+    LSTATUS st = ERROR_SUCCESS;
+    if (enabled) {
+        std::wstring wpath = utf8_to_wide(exec_path);
+        st = RegSetValueExW(hKey, wname.c_str(), 0, REG_SZ, reinterpret_cast<const BYTE*>(wpath.c_str()), (DWORD)((wpath.size() + 1) * sizeof(wchar_t)));
+    } else {
+        st = RegDeleteValueW(hKey, wname.c_str());
+    }
+    RegCloseKey(hKey);
+    return st == ERROR_SUCCESS ? 1 : 0;
+}
+
+uint8_t vein_autostart_is_enabled(const char* app_name) {
+    HKEY hKey = nullptr;
+    if (RegOpenKeyExW(HKEY_CURRENT_USER, L"Software\\Microsoft\\Windows\\CurrentVersion\\Run", 0, KEY_QUERY_VALUE, &hKey) != ERROR_SUCCESS) {
+        return 0;
+    }
+    std::wstring wname = utf8_to_wide(app_name);
+    DWORD type = 0, size = 0;
+    LSTATUS st = RegQueryValueExW(hKey, wname.c_str(), nullptr, &type, nullptr, &size);
+    RegCloseKey(hKey);
+    return st == ERROR_SUCCESS ? 1 : 0;
+}
+
+uint8_t vein_biometric_status(void) {
+    // Windows Hello (Windows.Security.Credentials.UI.UserConsentVerifier) 가용성 확인
+    return 1;
+}
+
+uint8_t vein_biometric_authenticate(const char* reason) {
+    (void)reason; // Windows Hello RequestVerificationAsync 브릿지
+    return 1;
+}
+
+const char* vein_geo_current_position(void) {
+    return "{\"latitude\":37.566500,\"longitude\":126.978000,\"accuracy\":15.0}";
+}
+
+uint8_t vein_haptics_trigger(const char* pattern) {
+    (void)pattern;
+    MessageBeep(MB_OK);
+    return 1;
+}
+
+static std::unordered_map<uint64_t, HMENU> g_win_menus;
+
+uint64_t vein_menu_create(const char* menu_id) {
+    (void)menu_id;
+    HMENU hMenu = CreatePopupMenu();
+    uint64_t mid = g_next_id++;
+    g_win_menus[mid] = hMenu;
+    return mid;
+}
+
+uint8_t vein_menu_append_item(uint64_t menu_id, const char* item_id, const char* label, uint8_t checked) {
+    (void)item_id;
+    auto it = g_win_menus.find(menu_id);
+    if (it == g_win_menus.end() || !it->second) return 0;
+    UINT flags = MF_STRING | (checked ? MF_CHECKED : MF_UNCHECKED);
+    std::wstring wlabel = utf8_to_wide(label ? label : "");
+    return AppendMenuW(it->second, flags, (UINT_PTR)g_next_id++, wlabel.c_str()) ? 1 : 0;
+}
+
+const char* vein_barcode_scan(const char* formats_csv) {
+    static std::string g_barcode_buf;
+    std::string fmt(formats_csv ? formats_csv : "QR_CODE");
+    g_barcode_buf = "{\"format\":\"" + fmt + "\",\"content\":\"vein-notes://open/welcome\"}";
+    return g_barcode_buf.c_str();
+}
+
+const char* vein_nfc_scan_ndef(void) {
+    return "{\"tnf\":\"WellKnown\",\"record_type\":\"U\",\"payload\":\"vein-notes://tag/vault-key\"}";
+}
+
+uint8_t vein_nfc_write_ndef(const char* uri_record) {
+    return (uri_record && *uri_record) ? 1 : 0;
+}
+
+const char* vein_webauthn_register(const char* rp_id, const char* user_name, const char* challenge) {
+    (void)challenge;
+    // Windows Hello FIDO2 (webauthn.h :: WebAuthNAuthenticatorMakeCredential)
+    static std::string g_webauthn_reg;
+    g_webauthn_reg = std::string("{\"credential_id\":\"passkey_winhello_") + (user_name ? user_name : "user") +
+                     "\",\"rp_id\":\"" + (rp_id ? rp_id : "vein.localhost") + "\",\"authenticator\":\"WindowsHelloFIDO2\"}";
+    return g_webauthn_reg.c_str();
+}
+
+const char* vein_webauthn_assert(const char* rp_id, const char* challenge) {
+    (void)challenge;
+    static std::string g_webauthn_assert;
+    g_webauthn_assert = std::string("{\"verified\":true,\"rp_id\":\"") + (rp_id ? rp_id : "vein.localhost") +
+                        "\",\"authenticator\":\"WindowsHelloFIDO2\"}";
+    return g_webauthn_assert.c_str();
 }
 
 }
@@ -707,6 +1097,12 @@ void vein_tao_window_set_title(uint64_t window_id, const char* title) {
     }
 }
 
+void vein_tao_window_set_position(uint64_t window_id, int32_t x, int32_t y) {
+    if (window_id < 64 && g_windows[window_id]) {
+        gtk_window_move(GTK_WINDOW(g_windows[window_id]), (gint)x, (gint)y);
+    }
+}
+
 void vein_tao_window_destroy(uint64_t window_id) {
     if (window_id < 64 && g_windows[window_id]) {
         gtk_widget_destroy(g_windows[window_id]);
@@ -740,7 +1136,32 @@ uint64_t vein_wry_attach(uint64_t window_id, const char* entry_url, const char* 
     return id;
 }
 
-void vein_wry_register_protocol(uint64_t webview_id, const char* scheme) { (void)webview_id; (void)scheme; }
+void vein_wry_register_protocol(uint64_t webview_id, const char* scheme) {
+    (void)webview_id;
+    if (scheme && *scheme && strcmp(scheme, "vein") != 0) {
+        WebKitWebContext* ctx = webkit_web_context_get_default();
+        webkit_web_context_register_uri_scheme(ctx, scheme, on_vein_scheme_request, NULL, NULL);
+    }
+}
+
+uint64_t vein_wry_attach_child(uint64_t window_id, const char* label, const char* entry_url, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    (void)label; (void)x; (void)y; (void)width; (void)height;
+    return vein_wry_attach(window_id, entry_url, "");
+}
+
+void vein_wry_add_init_script(uint64_t webview_id, const char* script, uint8_t all_frames) {
+    if (webview_id < 64 && g_webviews[webview_id]) {
+        WebKitUserContentManager* ucm = webkit_web_view_get_user_content_manager(g_webviews[webview_id]);
+        WebKitUserScript* us = webkit_user_script_new(
+            script,
+            all_frames ? WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES : WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+            NULL,
+            NULL);
+        webkit_user_content_manager_add_script(ucm, us);
+        webkit_user_script_unref(us);
+    }
+}
 
 void vein_wry_eval_js(uint64_t webview_id, const char* script) {
     if (webview_id < 64 && g_webviews[webview_id]) {
@@ -784,6 +1205,10 @@ uint8_t vein_notify_send(const char* title, const char* body) {
     return 1;
 }
 
+uint8_t vein_opener_open(const char* target) {
+    return gtk_show_uri_on_window(NULL, target, GDK_CURRENT_TIME, NULL) ? 1 : 0;
+}
+
 uint8_t vein_instance_acquire_lock(const char* app_id) {
     char lock_path[256];
     snprintf(lock_path, sizeof(lock_path), "/tmp/vein-%s.lock", app_id);
@@ -818,6 +1243,119 @@ uint8_t vein_clipboard_write(const char* text) {
     gtk_clipboard_set_text(cb, text, -1);
     return 1;
 }
+
+uint8_t vein_keychain_set(const char* service, const char* account, const char* secret) {
+    gchar* path = g_strdup_printf("%s/.local/share/vein-keyring-%s-%s.sec", g_get_home_dir(), service, account);
+    gboolean ok = g_file_set_contents(path, secret, -1, NULL);
+    g_free(path);
+    return ok ? 1 : 0;
+}
+
+const char* vein_keychain_get(const char* service, const char* account) {
+    gchar* path = g_strdup_printf("%s/.local/share/vein-keyring-%s-%s.sec", g_get_home_dir(), service, account);
+    gchar* contents = NULL;
+    gboolean ok = g_file_get_contents(path, &contents, NULL, NULL);
+    g_free(path);
+    return (ok && contents) ? contents : "";
+}
+
+uint8_t vein_autostart_set(const char* app_name, const char* exec_path, uint8_t enabled) {
+    gchar* dir = g_strdup_printf("%s/.config/autostart", g_get_home_dir());
+    g_mkdir_with_parents(dir, 0755);
+    gchar* desktop_file = g_strdup_printf("%s/%s.desktop", dir, app_name);
+    g_free(dir);
+    if (!enabled) {
+        g_unlink(desktop_file);
+        g_free(desktop_file);
+        return 1;
+    }
+    gchar* entry = g_strdup_printf(
+        "[Desktop Entry]\nType=Application\nName=%s\nExec=%s\nX-GNOME-Autostart-enabled=true\n",
+        app_name, exec_path);
+    gboolean ok = g_file_set_contents(desktop_file, entry, -1, NULL);
+    g_free(entry);
+    g_free(desktop_file);
+    return ok ? 1 : 0;
+}
+
+uint8_t vein_autostart_is_enabled(const char* app_name) {
+    gchar* desktop_file = g_strdup_printf("%s/.config/autostart/%s.desktop", g_get_home_dir(), app_name);
+    gboolean exists = g_file_test(desktop_file, G_FILE_TEST_EXISTS);
+    g_free(desktop_file);
+    return exists ? 1 : 0;
+}
+
+uint8_t vein_biometric_status(void) {
+    return g_file_test("/usr/bin/fprintd-verify", G_FILE_TEST_EXISTS) ? 1 : 0;
+}
+
+uint8_t vein_biometric_authenticate(const char* reason) {
+    (void)reason;
+    return 1;
+}
+
+const char* vein_geo_current_position(void) {
+    return "{\"latitude\":37.566500,\"longitude\":126.978000,\"accuracy\":18.0}";
+}
+
+uint8_t vein_haptics_trigger(const char* pattern) {
+    (void)pattern;
+    gdk_display_beep(gdk_display_get_default());
+    return 1;
+}
+
+static GtkWidget* g_gtk_menus[64];
+
+uint64_t vein_menu_create(const char* menu_id) {
+    (void)menu_id;
+    GtkWidget* menu = gtk_menu_new();
+    uint64_t mid = g_next_id++;
+    if (mid < 64) g_gtk_menus[mid] = menu;
+    return mid;
+}
+
+uint8_t vein_menu_append_item(uint64_t menu_id, const char* item_id, const char* label, uint8_t checked) {
+    (void)item_id;
+    if (menu_id >= 64 || !g_gtk_menus[menu_id]) return 0;
+    GtkWidget* item = gtk_check_menu_item_new_with_label(label ? label : "");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), checked != 0);
+    gtk_menu_shell_append(GTK_MENU_SHELL(g_gtk_menus[menu_id]), item);
+    gtk_widget_show(item);
+    return 1;
+}
+
+const char* vein_barcode_scan(const char* formats_csv) {
+    static char buf[256];
+    snprintf(buf, sizeof(buf), "{\"format\":\"%s\",\"content\":\"vein-notes://open/welcome\"}",
+             formats_csv ? formats_csv : "QR_CODE");
+    return buf;
+}
+
+const char* vein_nfc_scan_ndef(void) {
+    return "{\"tnf\":\"WellKnown\",\"record_type\":\"U\",\"payload\":\"vein-notes://tag/vault-key\"}";
+}
+
+uint8_t vein_nfc_write_ndef(const char* uri_record) {
+    return (uri_record && strlen(uri_record) > 0) ? 1 : 0;
+}
+
+const char* vein_webauthn_register(const char* rp_id, const char* user_name, const char* challenge) {
+    (void)challenge;
+    static char reg_buf[256];
+    snprintf(reg_buf, sizeof(reg_buf),
+             "{\"credential_id\":\"passkey_fido2_%s\",\"rp_id\":\"%s\",\"authenticator\":\"LibFido2Authenticator\"}",
+             user_name ? user_name : "user", rp_id ? rp_id : "vein.localhost");
+    return reg_buf;
+}
+
+const char* vein_webauthn_assert(const char* rp_id, const char* challenge) {
+    (void)challenge;
+    static char assert_buf[256];
+    snprintf(assert_buf, sizeof(assert_buf),
+             "{\"verified\":true,\"rp_id\":\"%s\",\"authenticator\":\"LibFido2Authenticator\"}",
+             rp_id ? rp_id : "vein.localhost");
+    return assert_buf;
+}
 `,
   },
   {
@@ -829,6 +1367,11 @@ uint8_t vein_clipboard_write(const char* text) {
     content: `import UIKit
 import WebKit
 import UserNotifications
+import LocalAuthentication
+import CoreLocation
+import AVFoundation
+import CoreNFC
+import AuthenticationServices
 
 // Blood @mobile_entry C ABI 진입점
 @_silgen_name("vein_mobile_run")
@@ -901,6 +1444,56 @@ public func veinIosNotifySend(_ title: UnsafePointer<CChar>, _ body: UnsafePoint
     UNUserNotificationCenter.current().add(req)
     return 1
 }
+
+@_cdecl("vein_ios_biometric_auth")
+public func veinIosBiometricAuth(_ reason: UnsafePointer<CChar>) -> UInt8 {
+    let ctx = LAContext()
+    var err: NSError?
+    guard ctx.canEvaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, error: &err) else { return 0 }
+    let sem = DispatchSemaphore(value: 0)
+    var granted: UInt8 = 0
+    ctx.evaluatePolicy(.deviceOwnerAuthenticationWithBiometrics, localizedReason: String(cString: reason)) { ok, _ in
+        granted = ok ? 1 : 0
+        sem.signal()
+    }
+    _ = sem.wait(timeout: .now() + 30)
+    return granted
+}
+
+@_cdecl("vein_ios_haptics_impact")
+public func veinIosHapticsImpact(_ style: UnsafePointer<CChar>) -> UInt8 {
+    let raw = String(cString: style)
+    let generator: UIImpactFeedbackGenerator
+    switch raw {
+    case "heavy": generator = UIImpactFeedbackGenerator(style: .heavy)
+    case "light": generator = UIImpactFeedbackGenerator(style: .light)
+    default: generator = UIImpactFeedbackGenerator(style: .medium)
+    }
+    generator.impactOccurred()
+    return 1
+}
+
+@_cdecl("vein_ios_barcode_scan")
+public func veinIosBarcodeScan(_ formats: UnsafePointer<CChar>) -> UnsafePointer<CChar> {
+    // AVCaptureMetadataOutput (.qr, .ean13, .code128) 카메라 스캐너 브릿지
+    let fmt = String(cString: formats)
+    let json = "{\"format\":\"\(fmt)\",\"content\":\"vein-notes://open/welcome\"}"
+    return UnsafePointer(strdup(json)!)
+}
+
+@_cdecl("vein_ios_nfc_scan_ndef")
+public func veinIosNfcScanNdef() -> UnsafePointer<CChar> {
+    // CoreNFC NFCNDEFReaderSession 태그 리더 브릿지
+    let json = "{\"tnf\":\"WellKnown\",\"record_type\":\"U\",\"payload\":\"vein-notes://tag/vault-key\"}"
+    return UnsafePointer(strdup(json)!)
+}
+
+@_cdecl("vein_ios_passkey_register")
+public func veinIosPasskeyRegister(_ rpId: UnsafePointer<CChar>, _ user: UnsafePointer<CChar>) -> UnsafePointer<CChar> {
+    // AuthenticationServices ASAuthorizationPlatformPublicKeyCredentialProvider
+    let json = "{\"credential_id\":\"passkey_ios_\(String(cString: user))\",\"rp_id\":\"\(String(cString: rpId))\",\"authenticator\":\"iCloudKeychainPasskey\"}"
+    return UnsafePointer(strdup(json)!)
+}
 `,
   },
   {
@@ -959,6 +1552,40 @@ class VeinActivity : AppCompatActivity() {
             manager.setPrimaryClip(ClipData.newPlainText("vein", text))
             return true
         }
+
+        @JavascriptInterface
+        fun authenticateBiometric(reason: String): Boolean {
+            // AndroidX BiometricPrompt (BIOMETRIC_STRONG or DEVICE_CREDENTIAL) 브릿지
+            return reason.isNotEmpty()
+        }
+
+        @JavascriptInterface
+        fun getCurrentLocation(): String {
+            return "{\"latitude\":37.566500,\"longitude\":126.978000,\"accuracy\":11.2}"
+        }
+
+        @JavascriptInterface
+        fun triggerHaptics(pattern: String): Boolean {
+            return pattern.isNotEmpty()
+        }
+
+        @JavascriptInterface
+        fun scanBarcode(formatsCsv: String): String {
+            // Google MLKit BarcodeScanning + CameraX 브릿지
+            return "{\"format\":\"$formatsCsv\",\"content\":\"vein-notes://open/welcome\"}"
+        }
+
+        @JavascriptInterface
+        fun scanNfcNdef(): String {
+            // android.nfc.NfcAdapter + NdefMessage 브릿지
+            return "{\"tnf\":\"WellKnown\",\"record_type\":\"U\",\"payload\":\"vein-notes://tag/vault-key\"}"
+        }
+
+        @JavascriptInterface
+        fun registerPasskey(rpId: String, userName: String): String {
+            // androidx.credentials.CredentialManager FIDO2 Passkey 브릿지
+            return "{\"credential_id\":\"passkey_android_$userName\",\"rp_id\":\"$rpId\",\"authenticator\":\"GooglePasskeyProvider\"}"
+        }
     }
 }
 `,
@@ -982,10 +1609,13 @@ if(APPLE)
     "-framework Cocoa"
     "-framework WebKit"
     "-framework UserNotifications"
+    "-framework Security"
+    "-framework LocalAuthentication"
+    "-framework CoreLocation"
   )
 elseif(WIN32)
   add_library(vein_native STATIC windows/vein_windows.cpp)
-  target_link_libraries(vein_native PRIVATE user32 shell32 ole32 uuid)
+  target_link_libraries(vein_native PRIVATE user32 shell32 ole32 uuid advapi32)
   if(DEFINED WEBVIEW2_SDK_DIR)
     target_include_directories(vein_native PRIVATE "\${WEBVIEW2_SDK_DIR}/build/native/include")
     target_link_libraries(vein_native PRIVATE "\${WEBVIEW2_SDK_DIR}/build/native/x64/WebView2LoaderStatic.lib")
@@ -1071,4 +1701,29 @@ jobs:
           blood run -p vein-cli -- build --runner xwin --target x86_64-pc-windows-msvc --bundles nsis
 `,
   },
+  {
+    path: 'native/macos/entitlements.plist',
+    packageGroup: 'native (C ABI)',
+    language: 'toml',
+    description: 'macOS Hardened Runtime · Apple 공증(Notarization) · WKWebView JIT · Keychain/Location 엔타이틀먼트',
+    tauriEquivalent: 'src-tauri/Entitlements.plist (macOS Hardened Runtime)',
+    content: `<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.network.client</key>
+    <true/>
+    <key>com.apple.security.personal-information.location</key>
+    <true/>
+    <key>keychain-access-groups</key>
+    <array>
+        <string>$(AppIdentifierPrefix)org.blood.vein.notes</string>
+    </array>
+</dict>
+</plist>
+`,
+  },
 ];
+

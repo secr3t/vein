@@ -40,6 +40,7 @@ pub extern service NativeWindowSys {
     fn loop_create() -> u64 = "vein_tao_loop_create"
     fn create_window(loop_id: u64, title: str, desc: NativeWindowDesc) -> u64 = "vein_tao_window_new"
     fn set_title(window_id: u64, title: str) -> () = "vein_tao_window_set_title"
+    fn set_position(window_id: u64, x: i32, y: i32) -> () = "vein_tao_window_set_position"
     fn destroy_window(window_id: u64) -> () = "vein_tao_window_destroy"
     fn poll_next_event(loop_id: u64) -> u32 = "vein_tao_poll_event"
 }

@@ -4,28 +4,53 @@
   "description": "iOS WKWebView 및 Android WebView 타깃용 샌드박스 권한 정책",
   "platforms": ["iOS", "android"],
   "windows": ["main"],
+  "webviews": ["main"],
   "permissions": [
+    "core:resources:allow-close",
     "core:event:allow-emit",
     "core:event:allow-listen",
     "core:channel:allow-stream",
     "fs:allow-read",
     "fs:allow-write",
     "fs:allow-list",
+    "fs:allow-watch",
     "notification:allow-send",
     "deep-link:default",
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text",
     "store:default",
-    "http:default"
+    "http:default",
+    "opener:allow-open-url",
+    "os:default",
+    "sql:default",
+    "sql:allow-execute",
+    "stronghold:default",
+    "log:default",
+    "biometric:default",
+    "websocket:default",
+    "upload:default",
+    "geolocation:default",
+    "haptics:default",
+    "core:protocol:allow-custom-scheme",
+    "persisted-scope:default",
+    "barcode-scanner:default",
+    "nfc:default",
+    "webauthn:default"
   ],
   "scopes": {
     "fs": {
-      "allow": ["/notes/*", "/store/*"],
-      "deny": ["/etc/*", "/System/*", "/*/.env"]
+      "allow": ["/notes/*", "/store/*", "/vault/*", "/logs/*"],
+      "deny": ["/etc/*", "/System/*", "/*/.env*"]
     },
     "http": {
-      "allow": ["https://api.github.com/*"],
+      "allow": ["https://releases.vein.blood-lang.org/*", "https://api.github.com/*"],
       "deny": ["http://169.254.169.254/*"]
+    },
+    "websocket": {
+      "urls": ["wss://echo.vein.blood-lang.org/*", "wss://api.github.com/*"]
+    },
+    "sql": {
+      "connections": ["sqlite:notes.db"]
     }
   }
 }

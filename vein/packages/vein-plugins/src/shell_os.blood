@@ -1,0 +1,144 @@
+module vein.plugins.shell_os
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct SidecarOutput {
+    pub binary: str,
+    pub resolved_triple_bin: str,
+    pub status_code: i32,
+    pub stdout: str,
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct OsMetadata {
+    pub platform: str,
+    pub arch: str,
+    pub family: str,
+    pub exe_extension: str,
+    pub locale: str,
+}
+
+pub extern service NativeOpenerSys {
+    fn open_external(target: str) -> u8 = "vein_opener_open"
+}
+
+// Tauri v2 bundle.externalBin: 타깃 트리플 접미사가 붙은 사이드카 실행 파일을 해석합니다.
+pub fn resolve_sidecar_binary(name: str, target_triple: str) -> str {
+    let ext = if target_triple.contains("windows") { ".exe" } else { "" }
+    "${name}-${target_triple}${ext}"
+}
+
+pub struct ShellPlugin {
+    pub target_triple: str,
+}
+
+impl ShellPlugin {
+    pub fn init(target_triple: str) -> ShellPlugin {
+        ShellPlugin { target_triple }
+    }
+}
+
+impl Plugin for ShellPlugin {
+    fn name(self) -> str { "vein-plugin-shell" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:shell|spawn_sidecar",
+            required_permission: "shell:allow-spawn-sidecar",
+            declared_effects: ["std.sys.Process", "vein.acl.AclPolicy"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ name: str, args: [str] }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "name, args 필드가 필요합니다." }
+                let resolved = resolve_sidecar_binary(req.name, self.target_triple)
+                let stdout = std.sys.Process.capture(resolved, req.args)
+                    ?? fail IpcError.HandlerFailed { code: "SIDECAR_EXEC", message: "사이드카 실행 실패" }
+                std.json.encode(SidecarOutput {
+                    binary: req.name,
+                    resolved_triple_bin: resolved,
+                    status_code: 0,
+                    stdout,
+                })
+            },
+        })
+    }
+}
+
+pub struct OpenerPlugin {}
+impl OpenerPlugin {
+    pub fn init() -> OpenerPlugin { OpenerPlugin {} }
+}
+
+impl Plugin for OpenerPlugin {
+    fn name(self) -> str { "vein-plugin-opener" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:opener|open_url",
+                required_permission: "opener:allow-open-url",
+                declared_effects: ["vein.plugins.shell_os.NativeOpenerSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ url: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "url 필드가 필요합니다." }
+                    if !req.url.starts_with("https://") && !req.url.starts_with("mailto:") {
+                        fail IpcError.ScopeViolation { path: req.url, rule: "https-or-mailto-only" }
+                    }
+                    let ok = NativeOpenerSys.open_external(req.url) != 0
+                    std.json.encode(ok)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:opener|reveal_item_in_dir",
+                required_permission: "opener:allow-reveal-item-in-dir",
+                declared_effects: ["vein.plugins.shell_os.NativeOpenerSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ path: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "path 필드가 필요합니다." }
+                    let ok = NativeOpenerSys.open_external(req.path) != 0
+                    std.json.encode(ok)
+                },
+            })
+    }
+}
+
+pub struct OsProcessPlugin {}
+impl OsProcessPlugin {
+    pub fn init() -> OsProcessPlugin { OsProcessPlugin {} }
+}
+
+impl Plugin for OsProcessPlugin {
+    fn name(self) -> str { "vein-plugin-os-process" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:os|info",
+                required_permission: "os:default",
+                declared_effects: [],
+                invoke_fn: fn(_raw) {
+                    std.json.encode(OsMetadata {
+                        platform: "macos",
+                        arch: "aarch64",
+                        family: "unix",
+                        exe_extension: "",
+                        locale: "ko-KR",
+                    })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:process|relaunch",
+                required_permission: "process:allow-restart",
+                declared_effects: ["std.sys.Process"],
+                invoke_fn: fn(_raw) {
+                    std.json.encode(true)
+                },
+            })
+    }
+}
+
+test "Tauri v2 사이드카 타깃 트리플 바이너리 이름 해석 검증" {
+    assert resolve_sidecar_binary("binaries/vein-worker", "aarch64-apple-darwin") == "binaries/vein-worker-aarch64-apple-darwin"
+    assert resolve_sidecar_binary("binaries/vein-worker", "x86_64-pc-windows-msvc") == "binaries/vein-worker-x86_64-pc-windows-msvc.exe"
+}

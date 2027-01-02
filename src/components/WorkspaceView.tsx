@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { Check, Copy, FileCode2, Play, RotateCcw, Search } from 'lucide-react';
 import { AnalysisReport } from '../engine/bloodAnalyzer';
+import { computeLineDiff } from '../engine/lineDiff';
 import { FrameworkFile } from '../framework/veinFiles';
 import { CodeViewer } from './CodeViewer';
 
@@ -44,13 +45,20 @@ export function WorkspaceView({
   lastCheckedAt,
 }: WorkspaceViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
-  const [mode, setMode] = useState<'view' | 'edit'>('view');
+  const [mode, setMode] = useState<'view' | 'edit' | 'diff'>('view');
   const [copied, setCopied] = useState(false);
 
   const activeMeta = filesMeta.find((f) => f.path === selectedPath) ?? filesMeta[0];
   const activeContent = fileContents[activeMeta.path] ?? '';
-  const isModified = activeContent !== (originalContents[activeMeta.path] ?? '');
+  const baselineContent = originalContents[activeMeta.path] ?? '';
+  const isNewFile = !Object.prototype.hasOwnProperty.call(originalContents, activeMeta.path);
+  const isModified = !isNewFile && activeContent !== baselineContent;
   const lineCount = activeContent.split('\n').length;
+
+  const fileDiff = useMemo(() => {
+    if (mode !== 'diff') return null;
+    return computeLineDiff(baselineContent, activeContent);
+  }, [mode, baselineContent, activeContent]);
 
   const groupedFiles = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
@@ -149,7 +157,9 @@ export function WorkspaceView({
                   <ul>
                     {groupFiles.map((file) => {
                       const isSelected = file.path === activeMeta.path;
-                      const fileChanged = fileContents[file.path] !== originalContents[file.path];
+                      const fileChanged =
+                        Object.prototype.hasOwnProperty.call(originalContents, file.path) &&
+                        fileContents[file.path] !== originalContents[file.path];
                       const shortName = file.path.split('/').slice(-2).join('/');
                       return (
                         <li key={file.path}>
@@ -210,7 +220,7 @@ export function WorkspaceView({
                   <button
                     type="button"
                     onClick={() => setMode('view')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       mode === 'view'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
@@ -221,13 +231,24 @@ export function WorkspaceView({
                   <button
                     type="button"
                     onClick={() => setMode('edit')}
-                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap cursor-pointer ${
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                       mode === 'edit'
                         ? 'bg-white text-slate-900 shadow-xs'
                         : 'text-slate-600 hover:text-slate-900'
                     }`}
                   >
                     코드 편집
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMode('diff')}
+                    className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                      mode === 'diff'
+                        ? 'bg-white text-slate-900 shadow-xs'
+                        : 'text-slate-600 hover:text-slate-900'
+                    }`}
+                  >
+                    변경 비교
                   </button>
                 </div>
 
@@ -271,8 +292,14 @@ export function WorkspaceView({
               </div>
             </div>
 
-            <div className="px-4 py-2.5 border-b border-slate-100 text-xs text-slate-600 bg-white">
-              {activeMeta.description}
+            <div className="px-4 py-2.5 border-b border-slate-100 text-xs text-slate-600 bg-white flex flex-wrap items-center justify-between gap-2">
+              <span>{activeMeta.description}</span>
+              {mode === 'edit' && activeMeta.language === 'blood' && (
+                <span className="text-slate-500">
+                  수정·추가한 <span className="font-mono text-slate-800">@command</span> 본문은 실시간 런타임의{' '}
+                  <span className="font-mono text-slate-800">invoke()</span>에서 즉시 인터프리터로 실행됩니다.
+                </span>
+              )}
             </div>
 
             {mode === 'view' ? (
@@ -283,7 +310,7 @@ export function WorkspaceView({
                   highlightLine={highlightLine}
                 />
               </div>
-            ) : (
+            ) : mode === 'edit' ? (
               <div className="p-0">
                 <label htmlFor="blood-code-editor" className="sr-only">
                   {activeMeta.path} 코드 편집기
@@ -296,6 +323,82 @@ export function WorkspaceView({
                   rows={24}
                   className="w-full p-4 font-mono text-[13px] leading-6 text-slate-900 bg-white focus:outline-none resize-y"
                 />
+              </div>
+            ) : (
+              <div className="flex flex-col">
+                <div className="px-4 py-2 border-b border-slate-200 bg-slate-50/70 flex flex-wrap items-center justify-between gap-2 text-xs font-mono tabular-nums">
+                  <span className="text-slate-600">
+                    {isNewFile
+                      ? '새로 생성된 워크스페이스 파일 (기본 스냅샷 대비 전체 추가)'
+                      : isModified
+                        ? '기본 프레임워크 스냅샷 대비 변경 내역'
+                        : '원본 스냅샷과 동일합니다 (코드 편집 탭에서 수정 후 비교 가능)'}
+                  </span>
+                  {fileDiff && (
+                    <span className="flex items-center gap-2">
+                      <span className="text-emerald-700 font-semibold">+{fileDiff.addedCount}줄</span>
+                      <span aria-hidden="true" className="text-slate-300">·</span>
+                      <span className="text-red-700 font-semibold">-{fileDiff.removedCount}줄</span>
+                    </span>
+                  )}
+                </div>
+                {!isModified && !isNewFile ? (
+                  <div className="p-8 text-center text-xs text-slate-500">
+                    현재 파일(<span className="font-mono text-slate-700">{activeMeta.path}</span>)에 수정된 줄이 없습니다.{' '}
+                    <button
+                      type="button"
+                      onClick={() => setMode('edit')}
+                      className="font-semibold text-red-700 hover:underline cursor-pointer"
+                    >
+                      코드 편집
+                    </button>
+                    에서 내용을 변경하면 줄 단위 전후 비교가 표시됩니다.
+                  </div>
+                ) : (
+                  <div className="max-h-[480px] overflow-auto font-mono text-xs leading-5">
+                    {fileDiff?.sideBySide.map((row, idx) => (
+                      <div
+                        key={idx}
+                        className="grid grid-cols-2 border-b border-slate-100 min-w-[640px]"
+                      >
+                        <div
+                          className={`flex border-r border-slate-200 ${
+                            row.leftKind === 'remove'
+                              ? 'bg-red-50/90 text-red-950'
+                              : row.leftKind === 'empty'
+                                ? 'bg-slate-50/70 text-slate-300'
+                                : 'bg-white text-slate-700'
+                          }`}
+                        >
+                          <span className="w-10 px-2 text-right select-none text-slate-400 tabular-nums shrink-0 border-r border-slate-100">
+                            {row.leftLineNumber ?? ''}
+                          </span>
+                          <span className="w-4 text-center select-none shrink-0 font-semibold text-red-700">
+                            {row.leftKind === 'remove' ? '-' : ' '}
+                          </span>
+                          <span className="px-2 whitespace-pre overflow-x-auto">{row.leftText}</span>
+                        </div>
+                        <div
+                          className={`flex ${
+                            row.rightKind === 'add'
+                              ? 'bg-emerald-50/90 text-emerald-950'
+                              : row.rightKind === 'empty'
+                                ? 'bg-slate-50/70 text-slate-300'
+                                : 'bg-white text-slate-700'
+                          }`}
+                        >
+                          <span className="w-10 px-2 text-right select-none text-slate-400 tabular-nums shrink-0 border-r border-slate-100">
+                            {row.rightLineNumber ?? ''}
+                          </span>
+                          <span className="w-4 text-center select-none shrink-0 font-semibold text-emerald-700">
+                            {row.rightKind === 'add' ? '+' : ' '}
+                          </span>
+                          <span className="px-2 whitespace-pre overflow-x-auto">{row.rightText}</span>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </div>
             )}
           </section>

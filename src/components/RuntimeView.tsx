@@ -12,6 +12,9 @@ import {
 } from 'lucide-react';
 import { AnalysisReport } from '../engine/bloodAnalyzer';
 import {
+  createIsolationEnvelope,
+  INITIAL_MEM_FS,
+  InvokeOptions,
   RuntimeState,
   WebViewEngine,
 } from '../engine/veinRuntime';
@@ -24,11 +27,15 @@ interface RuntimeViewProps {
     windowLabel: string,
     command: string,
     args: Record<string, unknown>,
+    options?: InvokeOptions,
   ) => { ok: boolean; data?: unknown; error?: { code: string; message: string } };
   onCreateWindow: () => { ok: boolean; error?: string };
   onCloseWindow: (label: string) => void;
   onResetRuntime: () => void;
-  onTogglePermission: (permission: string) => void;
+  onTogglePermission: (
+    permission: string,
+    targetFile?: 'capabilities/default.json' | 'capabilities/mobile.json',
+  ) => void;
 }
 
 const ENGINES: Array<{ id: WebViewEngine; shortLabel: string }> = [
@@ -44,20 +51,50 @@ const MANAGED_PERMISSIONS: Array<{ id: string; label: string; scopeNote: string 
   { id: 'fs:allow-read', label: 'fs:allow-read', scopeNote: '스코프 내 파일 읽기' },
   { id: 'fs:allow-write', label: 'fs:allow-write', scopeNote: '스코프 내 파일 쓰기' },
   { id: 'fs:allow-delete', label: 'fs:allow-delete', scopeNote: '스코프 내 파일 삭제' },
+  { id: 'fs:allow-watch', label: 'fs:allow-watch', scopeNote: '파일 변경 감시 워처(ResourceTable rid)' },
+  { id: 'sql:default', label: 'sql:default', scopeNote: '로컬 SQLite DB 연결 및 SELECT 조회' },
+  { id: 'sql:allow-execute', label: 'sql:allow-execute', scopeNote: '파라미터 바인딩 SQL INSERT/UPDATE 실행' },
+  { id: 'stronghold:default', label: 'stronghold:default', scopeNote: 'Stronghold 암호화 볼트 + OS 키체인' },
+  { id: 'log:default', label: 'log:default', scopeNote: '구조적 로그 기록(/logs/vein.log)' },
+  { id: 'window-state:default', label: 'window-state:default', scopeNote: '창 위치·크기 저장/복원 (데스크톱 전용)' },
+  { id: 'autostart:allow-enable', label: 'autostart:allow-enable', scopeNote: 'OS 로그인 시 자동 실행 등록 (데스크톱 전용)' },
+  { id: 'autostart:allow-disable', label: 'autostart:allow-disable', scopeNote: 'OS 로그인 시 자동 실행 해제 (데스크톱 전용)' },
   { id: 'core:channel:allow-stream', label: 'core:channel:allow-stream', scopeNote: 'Channel<T> 스트리밍 전송' },
   { id: 'core:tray:allow-action', label: 'core:tray:allow-action', scopeNote: '시스템 트레이 메뉴 (데스크톱 전용)' },
   { id: 'core:window:allow-set-title', label: 'core:window:allow-set-title', scopeNote: '윈도우 제목 변경' },
-  { id: 'core:window:allow-create', label: 'core:window:allow-create', scopeNote: '보조 윈도우 생성' },
+  { id: 'core:window:allow-create', label: 'core:window:allow-create', scopeNote: '보조 윈도우 생성 (데스크톱 전용)' },
+  { id: 'core:webview:allow-create-webview', label: 'core:webview:allow-create-webview', scopeNote: 'Multiwebview 자식 뷰 생성 (데스크톱 전용)' },
+  { id: 'core:resources:allow-close', label: 'core:resources:allow-close', scopeNote: 'ResourceTable(rid) 핸들 할당·해제' },
   { id: 'dialog:allow-open', label: 'dialog:allow-open', scopeNote: '네이티브 파일 선택창' },
   { id: 'notification:allow-send', label: 'notification:allow-send', scopeNote: 'OS 네이티브 알림 발송' },
   { id: 'updater:default', label: 'updater:default', scopeNote: '자동 업데이터 및 Ed25519 서명 검증' },
   { id: 'deep-link:default', label: 'deep-link:default', scopeNote: '딥링크 URI(vein-notes://) 처리' },
-  { id: 'global-shortcut:allow-register', label: 'global-shortcut:allow-register', scopeNote: '전역 단축키 등록 (데스크톱 전용)' },
+  { id: 'global-shortcut:allow-register', label: 'global-shortcut:allow-register', scopeNote: '전역 단축키 등록·해제 (데스크톱 전용)' },
   { id: 'clipboard-manager:allow-read-text', label: 'clipboard-manager:allow-read-text', scopeNote: '클립보드 텍스트 읽기' },
   { id: 'clipboard-manager:allow-write-text', label: 'clipboard-manager:allow-write-text', scopeNote: '클립보드 텍스트 쓰기' },
   { id: 'store:default', label: 'store:default', scopeNote: '로컬 KV Store(/store/settings.json)' },
   { id: 'http:default', label: 'http:default', scopeNote: 'URL 스코프 제한 HTTP 클라이언트' },
-  { id: 'core:event:allow-emit', label: 'core:event:allow-emit', scopeNote: '멀티 윈도우 이벤트 송신' },
+  { id: 'shell:allow-spawn-sidecar', label: 'shell:allow-spawn-sidecar', scopeNote: 'externalBin 사이드카 실행 (데스크톱 전용)' },
+  { id: 'opener:allow-open-url', label: 'opener:allow-open-url', scopeNote: '시스템 기본 브라우저/메일러 열기' },
+  { id: 'opener:allow-reveal-item-in-dir', label: 'opener:allow-reveal-item-in-dir', scopeNote: 'Finder / Explorer 폴더 위치 열기' },
+  { id: 'os:default', label: 'os:default', scopeNote: '타깃 OS / 아키텍처 메타데이터 조회' },
+  { id: 'process:allow-restart', label: 'process:allow-restart', scopeNote: '프로세스 재시작 요청 (데스크톱 전용)' },
+  { id: 'biometric:default', label: 'biometric:default', scopeNote: 'Touch ID / Face ID / Windows Hello 생체인증' },
+  { id: 'websocket:default', label: 'websocket:default', scopeNote: 'TLS(wss://) 스코프 제한 실시간 WebSocket' },
+  { id: 'upload:default', label: 'upload:default', scopeNote: 'HTTP + FS 이중 스코프 대용량 업로드/다운로드' },
+  { id: 'geolocation:default', label: 'geolocation:default', scopeNote: 'CoreLocation / LocationManager 현재 좌표 조회' },
+  { id: 'haptics:default', label: 'haptics:default', scopeNote: '모바일·트랙패드 햅틱 피드백 호출' },
+  { id: 'positioner:default', label: 'positioner:default', scopeNote: 'TrayCenter 등 9개 프리셋 창 배치 (데스크톱 전용)' },
+  { id: 'core:protocol:allow-custom-scheme', label: 'core:protocol:allow-custom-scheme', scopeNote: 'vein-media:// 커스텀 URI 프로토콜 응답' },
+  { id: 'core:event:allow-emit', label: 'core:event:allow-emit', scopeNote: '멀티 윈도우 이벤트 송신 (emit / emit_to)' },
+  { id: 'core:menu:allow-new', label: 'core:menu:allow-new', scopeNote: '동적 네이티브 메뉴 빌더 (데스크톱 전용)' },
+  { id: 'persisted-scope:default', label: 'persisted-scope:default', scopeNote: '다이얼로그 승인 경로 영속화(/store/persisted-scope.json)' },
+  { id: 'opener:allow-open-path', label: 'opener:allow-open-path', scopeNote: 'FS 스코프 검증 로컬 파일 안전 실행' },
+  { id: 'barcode-scanner:default', label: 'barcode-scanner:default', scopeNote: 'QR / EAN-13 카메라 바코드 스캐너' },
+  { id: 'nfc:default', label: 'nfc:default', scopeNote: 'CoreNFC / Android NfcAdapter NDEF 읽기·쓰기' },
+  { id: 'cli:default', label: 'cli:default', scopeNote: 'vein.conf.json 선언형 CLI 인자·서브커맨드 파서 (데스크톱 전용)' },
+  { id: 'localhost:default', label: 'localhost:default', scopeNote: '127.0.0.1 로컬 에셋 루프백 서버 (데스크톱 전용)' },
+  { id: 'webauthn:default', label: 'webauthn:default', scopeNote: 'FIDO2 / WebAuthn 하드웨어 패스키 등록·서명' },
 ];
 
 export function RuntimeView({
@@ -99,35 +136,106 @@ export function RuntimeView({
       'get_system_info',
       'set_window_title',
       'open_dialog',
+      'core:webview|create_child',
+      'core:resources|alloc',
+      'plugin:resources|close',
       'plugin:updater|check',
       'plugin:updater|download_and_install',
       'plugin:deep-link|open',
       'plugin:global-shortcut|register',
+      'plugin:global-shortcut|unregister',
       'plugin:clipboard-manager|read_text',
       'plugin:clipboard-manager|write_text',
       'plugin:notification|send',
       'plugin:store|get',
       'plugin:store|set',
       'plugin:http|fetch',
+      'plugin:shell|spawn_sidecar',
+      'plugin:opener|open_url',
+      'plugin:opener|reveal_item_in_dir',
+      'plugin:os|info',
+      'plugin:process|relaunch',
+      'plugin:sql|load',
+      'plugin:sql|execute',
+      'plugin:sql|select',
+      'plugin:stronghold|initialize',
+      'plugin:stronghold|insert_record',
+      'plugin:stronghold|get_record',
+      'plugin:log|log',
+      'plugin:window-state|save_window_state',
+      'plugin:window-state|restore_state',
+      'plugin:autostart|enable',
+      'plugin:autostart|disable',
+      'plugin:autostart|is_enabled',
+      'plugin:fs|watch',
+      'plugin:biometric|status',
+      'plugin:biometric|authenticate',
+      'plugin:websocket|connect',
+      'plugin:websocket|send',
+      'plugin:websocket|disconnect',
+      'plugin:upload|upload',
+      'plugin:upload|download',
+      'plugin:geolocation|check_permissions',
+      'plugin:geolocation|get_current_position',
+      'plugin:geolocation|watch_position',
+      'plugin:haptics|vibrate',
+      'plugin:haptics|impact_feedback',
+      'plugin:positioner|move_window',
+      'core:protocol|fetch_custom_scheme',
+      'core:channel|create',
+      'core:channel|send',
+      'core:event|emit',
+      'core:event|emit_to',
+      'core:webview|set_bounds',
+      'core:webview|reparent',
+      'core:webview|close_child',
+      'core:menu|new',
+      'core:menu|append',
+      'core:menu|popup',
+      'plugin:persisted-scope|save',
+      'plugin:persisted-scope|list',
+      'plugin:persisted-scope|revoke',
+      'plugin:opener|open_path',
+      'plugin:barcode-scanner|check_permissions',
+      'plugin:barcode-scanner|scan',
+      'plugin:barcode-scanner|cancel',
+      'plugin:nfc|is_available',
+      'plugin:nfc|scan_ndef',
+      'plugin:nfc|write_ndef',
+      'plugin:cli|get_matches',
+      'plugin:localhost|start',
+      'plugin:localhost|fetch',
+      'plugin:localhost|stop',
+      'plugin:webauthn|register_passkey',
+      'plugin:webauthn|authenticate_passkey',
+      'plugin:webauthn|list_credentials',
     ]);
     for (const cmd of report.commands) {
       names.add(cmd.name);
     }
+    for (const pCmd of report.pluginCommands) {
+      names.add(pCmd.name);
+    }
     return Array.from(names);
-  }, [report.commands]);
+  }, [report.commands, report.pluginCommands]);
 
   const [playCommand, setPlayCommand] = useState<string>('get_system_info');
   const [playPayload, setPlayPayload] = useState<string>('{}');
+  const [playWebviewLabel, setPlayWebviewLabel] = useState<string>('');
+  const [playOriginUrl, setPlayOriginUrl] = useState<string>('');
+  const [playIsolationToken, setPlayIsolationToken] = useState<string>('');
   const [playResult, setPlayResult] = useState<string | null>(null);
 
   const mainWindow = runtime.windows.find((w) => w.label === 'main') ?? runtime.windows[0];
   const secondaryWindows = runtime.windows.filter((w) => w.label !== 'main');
   const isMobileEngine =
     runtime.engine === 'WKWebView (iOS)' || runtime.engine === 'Android WebView';
-  const activeCapabilityFile = isMobileEngine
-    ? 'capabilities/mobile.json'
-    : 'capabilities/default.json';
-  const enabledPermissions = new Set(report.capabilityConfig?.permissions ?? []);
+  const activeCapabilityFile: 'capabilities/default.json' | 'capabilities/mobile.json' =
+    isMobileEngine ? 'capabilities/mobile.json' : 'capabilities/default.json';
+  const activeCapability = isMobileEngine
+    ? (report.mobileCapabilityConfig ?? report.capabilityConfig)
+    : report.capabilityConfig;
+  const enabledPermissions = new Set(activeCapability?.permissions ?? []);
 
   const handleOpenNote = (path: string) => {
     const res = onInvoke('main', 'read_note', { path });
@@ -295,24 +403,130 @@ export function RuntimeView({
       set_window_title: '{\n  "window_label": "main",\n  "title": "Blood Native Window"\n}',
       open_dialog: '{\n  "title": "파일 선택",\n  "multiple": true\n}',
       get_system_info: '{}',
+      'core:webview|create_child': '{\n  "parent": "main",\n  "label": "child-1",\n  "url": "vein://localhost/preview.html"\n}',
+      'core:resources|alloc': '{\n  "type_name": "vein.menu.Submenu",\n  "label": "tray-submenu"\n}',
+      'plugin:resources|close': '{\n  "rid": 1\n}',
       'plugin:updater|check': '{}',
       'plugin:updater|download_and_install': '{\n  "version": "0.0.2",\n  "signature": "RWQ1VeinEd25519VerifiedSignaturePayload"\n}',
       'plugin:deep-link|open': '{\n  "url": "vein-notes://open/welcome"\n}',
       'plugin:global-shortcut|register': '{\n  "accelerator": "CommandOrControl+Shift+K"\n}',
+      'plugin:global-shortcut|unregister': '{\n  "accelerator": "CommandOrControl+Shift+K"\n}',
       'plugin:clipboard-manager|read_text': '{}',
       'plugin:clipboard-manager|write_text': '{\n  "text": "Vein Blood Tauri v2"\n}',
       'plugin:notification|send': '{\n  "title": "Vein 알림",\n  "body": "Blood 네이티브 알림 테스트"\n}',
       'plugin:store|get': '{\n  "key": "theme"\n}',
       'plugin:store|set': '{\n  "key": "theme",\n  "value": "slate"\n}',
       'plugin:http|fetch': '{\n  "url": "https://api.github.com/repos/anomalyco/blood",\n  "method": "GET"\n}',
+      'plugin:shell|spawn_sidecar': '{\n  "name": "binaries/vein-worker",\n  "args": ["--index"]\n}',
+      'plugin:opener|open_url': '{\n  "url": "https://github.com/anomalyco/blood"\n}',
+      'plugin:opener|reveal_item_in_dir': '{\n  "path": "/notes/welcome.md"\n}',
+      'plugin:os|info': '{}',
+      'plugin:process|relaunch': '{}',
+      'plugin:sql|load': '{\n  "db": "sqlite:notes.db"\n}',
+      'plugin:sql|execute': '{\n  "db": "sqlite:notes.db",\n  "query": "INSERT INTO notes_index (path, tag) VALUES ($1, $2)",\n  "values": ["/notes/welcome.md", "v0.0.2"]\n}',
+      'plugin:sql|select': '{\n  "db": "sqlite:notes.db",\n  "query": "SELECT id, path, tag FROM notes_index WHERE tag = $1",\n  "values": ["guide"]\n}',
+      'plugin:stronghold|initialize': '{\n  "client_name": "vein-notes-client",\n  "vault_password": "vein-master-key-2026"\n}',
+      'plugin:stronghold|insert_record': '{\n  "key": "sync_api_token",\n  "secret": "vein_secret_2026"\n}',
+      'plugin:stronghold|get_record': '{\n  "key": "github_release_token"\n}',
+      'plugin:log|log': '{\n  "level": "INFO",\n  "target": "notes_app::sync",\n  "message": "SQLite 인덱스 동기화 완료"\n}',
+      'plugin:window-state|save_window_state': '{}',
+      'plugin:window-state|restore_state': '{}',
+      'plugin:autostart|enable': '{}',
+      'plugin:autostart|disable': '{}',
+      'plugin:autostart|is_enabled': '{}',
+      'plugin:fs|watch': '{\n  "path": "/notes/welcome.md",\n  "recursive": false\n}',
+      'plugin:biometric|status': '{}',
+      'plugin:biometric|authenticate': '{\n  "reason": "Stronghold 암호화 볼트 잠금 해제"\n}',
+      'plugin:websocket|connect': '{\n  "url": "wss://echo.vein.blood-lang.org/ws"\n}',
+      'plugin:websocket|send': '{\n  "rid": 2,\n  "message": "{\\"type\\":\\"ping\\",\\"client\\":\\"vein-v0.1.0\\"}"\n}',
+      'plugin:websocket|disconnect': '{\n  "rid": 2\n}',
+      'plugin:upload|upload': '{\n  "url": "https://releases.vein.blood-lang.org/upload",\n  "file_path": "/notes/welcome.md"\n}',
+      'plugin:upload|download': '{\n  "url": "https://releases.vein.blood-lang.org/starter.md",\n  "file_path": "/notes/downloaded.md"\n}',
+      'plugin:geolocation|check_permissions': '{}',
+      'plugin:geolocation|get_current_position': '{\n  "enable_high_accuracy": true\n}',
+      'plugin:geolocation|watch_position': '{\n  "enable_high_accuracy": true\n}',
+      'plugin:haptics|vibrate': '{\n  "duration_ms": 40\n}',
+      'plugin:haptics|impact_feedback': '{\n  "style": "medium"\n}',
+      'plugin:positioner|move_window': '{\n  "preset": "TrayCenter"\n}',
+      'core:protocol|fetch_custom_scheme': '{\n  "uri": "vein-media://localhost/notes/welcome.md"\n}',
+      'core:channel|create': '{\n  "label": "export-progress"\n}',
+      'core:channel|send': '{\n  "channel_id": 2,\n  "chunk": { "percent": 50, "stage": "indexing" }\n}',
+      'core:event|emit': '{\n  "event": "notes:refresh",\n  "payload": { "source": "playground" }\n}',
+      'core:event|emit_to': '{\n  "target": "main",\n  "event": "notes:focus",\n  "payload": { "path": "/notes/welcome.md" }\n}',
+      'core:webview|set_bounds': '{\n  "parent": "main",\n  "label": "child-1",\n  "x": 240,\n  "y": 40,\n  "width": 520,\n  "height": 420\n}',
+      'core:webview|reparent': '{\n  "from_window": "main",\n  "to_window": "main",\n  "label": "child-1"\n}',
+      'core:webview|close_child': '{\n  "parent": "main",\n  "label": "child-1"\n}',
+      'core:menu|new': '{\n  "id": "editor-context-menu",\n  "items": ["새 노트", "SQL 인덱스 동기화"]\n}',
+      'core:menu|append': '{\n  "rid": 2,\n  "item_id": "export_md",\n  "text": "Markdown 내보내기"\n}',
+      'core:menu|popup': '{\n  "rid": 2,\n  "x": 180,\n  "y": 120\n}',
+      'plugin:persisted-scope|save': '{\n  "pattern": "/workspace/shared/*",\n  "allow_write": true\n}',
+      'plugin:persisted-scope|list': '{}',
+      'plugin:persisted-scope|revoke': '{\n  "pattern": "/workspace/shared/*"\n}',
+      'plugin:opener|open_path': '{\n  "path": "/notes/welcome.md",\n  "with_app": "default"\n}',
+      'plugin:barcode-scanner|check_permissions': '{}',
+      'plugin:barcode-scanner|scan': '{\n  "formats": ["QR_CODE", "EAN_13"],\n  "windowed": true\n}',
+      'plugin:barcode-scanner|cancel': '{}',
+      'plugin:nfc|is_available': '{}',
+      'plugin:nfc|scan_ndef': '{\n  "keep_session_alive": false\n}',
+      'plugin:nfc|write_ndef': '{\n  "uri": "vein-notes://open/welcome"\n}',
+      'plugin:cli|get_matches': '{\n  "argv": ["--workspace", "/notes", "sync"]\n}',
+      'plugin:localhost|start': '{\n  "port": 14230\n}',
+      'plugin:localhost|fetch': '{\n  "port": 14230,\n  "path": "/notes/welcome.md"\n}',
+      'plugin:localhost|stop': '{\n  "rid": 2\n}',
+      'plugin:webauthn|register_passkey': '{\n  "rp_id": "vein.blood-lang.org",\n  "user_name": "dev@blood-lang.org",\n  "challenge": "vein-fido2-challenge-v020"\n}',
+      'plugin:webauthn|authenticate_passkey': '{\n  "rp_id": "vein.blood-lang.org",\n  "challenge": "vein-fido2-assert-v020"\n}',
+      'plugin:webauthn|list_credentials': '{}',
+      sync_markdown_to_sqlite: '{\n  "path": "/notes/welcome.md",\n  "tag": "migrated"\n}',
+      query_notes_by_tag: '{\n  "tag": "migrated"\n}',
     };
-    setPlayPayload(defaults[cmd] ?? '{}');
+    let nextPayload = defaults[cmd];
+    if (!nextPayload) {
+      const parsedCmd = report.commands.find((c) => c.name === cmd);
+      if (parsedCmd && parsedCmd.params.length > 0) {
+        const sampleObj: Record<string, unknown> = {};
+        for (const p of parsedCmd.params) {
+          const t = p.type.trim();
+          if (t.startsWith('State<') || t.startsWith('Channel<')) continue;
+          if (t === 'bool') sampleObj[p.name] = true;
+          else if (/^(u8|u16|u32|u64|i8|i16|i32|i64|f32|f64)$/.test(t)) sampleObj[p.name] = 1;
+          else if (t.startsWith('[')) sampleObj[p.name] = [];
+          else sampleObj[p.name] = `sample-${p.name}`;
+        }
+        nextPayload =
+          Object.keys(sampleObj).length > 0 ? JSON.stringify(sampleObj, null, 2) : '{}';
+      } else {
+        nextPayload = '{}';
+      }
+    }
+    setPlayPayload(nextPayload);
+    if (playIsolationToken.startsWith('vein-aes-gcm:v2:')) {
+      try {
+        setPlayIsolationToken(
+          createIsolationEnvelope(cmd, JSON.parse(nextPayload) as Record<string, unknown>),
+        );
+      } catch {
+        setPlayIsolationToken('');
+      }
+    }
+  };
+
+  const handleGenerateValidIsolationToken = () => {
+    try {
+      const parsedArgs = JSON.parse(playPayload || '{}') as Record<string, unknown>;
+      setPlayIsolationToken(createIsolationEnvelope(playCommand, parsedArgs));
+    } catch {
+      setPlayIsolationToken(createIsolationEnvelope(playCommand, {}));
+    }
   };
 
   const handleRunPlayground = () => {
     try {
       const parsedArgs = JSON.parse(playPayload || '{}') as Record<string, unknown>;
-      const res = onInvoke('main', playCommand, parsedArgs);
+      const options: InvokeOptions = {};
+      if (playWebviewLabel.trim()) options.webviewLabel = playWebviewLabel.trim();
+      if (playOriginUrl.trim()) options.originUrl = playOriginUrl.trim();
+      if (playIsolationToken.trim()) options.isolationToken = playIsolationToken.trim();
+      const res = onInvoke('main', playCommand, parsedArgs, options);
       setPlayResult(JSON.stringify(res.ok ? res.data : res.error, null, 2));
     } catch (err) {
       setPlayResult(`JSON 파싱 오류: ${(err as Error).message}`);
@@ -367,7 +581,7 @@ export function RuntimeView({
               onResetRuntime();
               setSelectedNotePath('/notes/welcome.md');
               setDraftPath('/notes/welcome.md');
-              setDraftContent(runtime.memFs['/notes/welcome.md'] ?? '');
+              setDraftContent(INITIAL_MEM_FS['/notes/welcome.md'] ?? '');
               setWebviewBanner({ kind: 'ok', text: 'MemFs 및 IPC 트레이스를 초기화했습니다.' });
             }}
             className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-50 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
@@ -387,20 +601,20 @@ export function RuntimeView({
             className="bg-white border border-slate-300 rounded-xl overflow-hidden shadow-xs"
           >
             {/* OS Window Chrome */}
-            <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex items-center justify-between gap-3">
-              <div className="flex items-center gap-2 min-w-0">
+            <div className="px-4 py-2.5 bg-slate-100 border-b border-slate-200 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+              <div className="flex items-center gap-2 min-w-0 overflow-hidden">
                 <Monitor className="w-4 h-4 text-slate-500 shrink-0" aria-hidden="true" />
                 <span className="text-xs font-semibold text-slate-900 truncate">
                   {mainWindow.title}
                 </span>
-                <span className="text-xs text-slate-500 font-mono shrink-0">
+                <span className="text-xs text-slate-500 font-mono truncate">
                   · vein://localhost · {runtime.engine}
                 </span>
               </div>
-              <div className="flex items-center gap-2 shrink-0 text-xs font-mono text-slate-500 tabular-nums">
-                <span>ACL: {activeCapabilityFile}</span>
-                <span aria-hidden="true">·</span>
-                <span>활성 창 {runtime.windows.length}개</span>
+              <div className="flex items-center gap-2 max-w-full overflow-hidden text-xs font-mono text-slate-500 tabular-nums">
+                <span className="truncate">ACL: {activeCapabilityFile}</span>
+                <span aria-hidden="true" className="shrink-0">·</span>
+                <span className="shrink-0">활성 창 {runtime.windows.length}개</span>
               </div>
             </div>
 
@@ -661,13 +875,65 @@ export function RuntimeView({
                     className="w-full p-2.5 text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-red-700 focus:bg-white"
                   />
                 </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <div>
+                    <label htmlFor="ipc-webview-label" className="block text-[11px] font-medium text-slate-500 mb-1">
+                      WebView 라벨 (선택)
+                    </label>
+                    <input
+                      id="ipc-webview-label"
+                      type="text"
+                      value={playWebviewLabel}
+                      onChange={(e) => setPlayWebviewLabel(e.target.value)}
+                      placeholder="main 또는 child-1"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-red-700 focus:bg-white"
+                    />
+                  </div>
+                  <div>
+                    <label htmlFor="ipc-origin-url" className="block text-[11px] font-medium text-slate-500 mb-1">
+                      호출 출처 URL (remote.urls 검증)
+                    </label>
+                    <input
+                      id="ipc-origin-url"
+                      type="text"
+                      value={playOriginUrl}
+                      onChange={(e) => setPlayOriginUrl(e.target.value)}
+                      placeholder="vein://localhost"
+                      className="w-full px-2.5 py-1.5 text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-red-700 focus:bg-white"
+                    />
+                  </div>
+                </div>
+
+                <div>
+                  <div className="flex items-center justify-between gap-2 mb-1">
+                    <label htmlFor="ipc-isolation-token" className="text-[11px] font-medium text-slate-500">
+                      Isolation AEAD 봉투 토큰 (선택)
+                    </label>
+                    <button
+                      type="button"
+                      onClick={handleGenerateValidIsolationToken}
+                      className="text-[11px] font-semibold text-red-700 hover:underline whitespace-nowrap cursor-pointer"
+                    >
+                      유효 AEAD 서명 생성
+                    </button>
+                  </div>
+                  <input
+                    id="ipc-isolation-token"
+                    type="text"
+                    value={playIsolationToken}
+                    onChange={(e) => setPlayIsolationToken(e.target.value)}
+                    placeholder="비워두면 기본 신뢰 · vein-aes-gcm:v2:<nonce>:<tag>"
+                    className="w-full px-2.5 py-1.5 text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded-lg focus:outline-none focus:border-red-700 focus:bg-white"
+                  />
+                </div>
               </div>
 
               <div className="flex flex-col">
                 <span className="block text-xs font-medium text-slate-600 mb-1">
-                  반환된 IpcResponse
+                  반환된 IpcResponse (커스텀 Blood @command 실시간 실행 지원)
                 </span>
-                <pre className="flex-1 p-3 text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded-lg overflow-auto max-h-44">
+                <pre className="flex-1 p-3 text-xs font-mono text-slate-800 bg-slate-50 border border-slate-200 rounded-lg overflow-auto max-h-64">
                   {playResult ?? 'invoke() 실행 버튼을 눌러 응답을 확인하세요.'}
                 </pre>
               </div>
@@ -809,11 +1075,11 @@ export function RuntimeView({
             <div className="max-h-[680px] overflow-y-auto divide-y divide-slate-100">
               <div className="px-4 py-2.5 text-xs text-slate-600 bg-slate-50/50 space-y-1">
                 <div>
-                  토글 변경은 <span className="font-mono">capabilities/default.json</span>에 즉시 반영됩니다.
+                  토글 변경은 <span className="font-mono">{activeCapabilityFile}</span>에 즉시 반영됩니다.
                 </div>
                 {isMobileEngine && (
                   <div className="text-red-700 font-medium">
-                    현재 모바일 엔진({runtime.engine})은 <span className="font-mono">capabilities/mobile.json</span> 샌드박스를 적용 중이며 데스크톱 전용 트레이/멀티윈도우 권한이 자동 차단됩니다.
+                    현재 모바일 엔진({runtime.engine})은 <span className="font-mono">capabilities/mobile.json</span> 샌드박스를 적용 중이며 데스크톱 전용 트레이·멀티윈도우·사이드카 권한이 기본 차단되어 있습니다.
                   </div>
                 )}
               </div>
@@ -835,7 +1101,7 @@ export function RuntimeView({
                       role="switch"
                       aria-checked={enabled}
                       aria-label={`${perm.label} 권한 토글`}
-                      onClick={() => onTogglePermission(perm.id)}
+                      onClick={() => onTogglePermission(perm.id, activeCapabilityFile)}
                       className={`px-3 py-1.5 text-xs font-semibold rounded-md border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                         enabled
                           ? 'bg-emerald-50 border-emerald-200 text-emerald-800 hover:bg-emerald-100'

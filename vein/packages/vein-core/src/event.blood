@@ -10,14 +10,23 @@ pub struct EventEnvelope {
 
 pub service EventBus {
     fn emit(event: str, payload_json: str) -> ()
+    fn emit_str(event: str, pre_serialized_json: str) -> ()
     fn emit_to(window_label: str, event: str, payload_json: str) -> ()
+    fn emit_filter(event: str, payload_json: str, predicate: fn(str) -> bool) -> ()
     fn listen(event: str, handler: fn(EventEnvelope) -> ()) -> u64
+    fn once(event: str, handler: fn(EventEnvelope) -> ()) -> u64
     fn unlisten(listener_id: u64) -> bool
+}
+
+pub struct ListenerSlot {
+    pub pattern: str,
+    pub one_shot: bool,
+    pub callback: fn(EventEnvelope) -> (),
 }
 
 pub struct ScopedEventHub {
     seq: u64,
-    listeners: std.collections.Map<u64, (str, fn(EventEnvelope) -> ())>,
+    listeners: std.collections.Map<u64, ListenerSlot>,
 }
 
 impl ScopedEventHub {
@@ -39,10 +48,14 @@ impl ScopedEventHub {
             seq: self.seq,
         }
 
+        let mut to_remove: [u64] = []
         scope {
-            for (_, (pattern, cb)) in self.listeners {
-                if pattern == event || pattern == "*" {
-                    spawn cb(envelope)
+            for (id, slot) in self.listeners {
+                if slot.pattern == event || slot.pattern == "*" {
+                    spawn (slot.callback)(envelope)
+                    if slot.one_shot {
+                        to_remove.push(id)
+                    }
                 }
             }
             let js = "window.__VEIN_INTERNALS__.dispatchEvent(${std.json.encode(envelope)});"
@@ -51,6 +64,9 @@ impl ScopedEventHub {
             } else {
                 spawn vein.wry.WebViewSys.eval_js_by_label(target, js)
             }
+        }
+        for id in to_remove {
+            let _ = self.listeners.remove(id)
         }
         envelope
     }

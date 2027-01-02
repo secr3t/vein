@@ -1,0 +1,59 @@
+module vein.plugins.webauthn
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+pub extern service NativeWebAuthnSys {
+    fn register_passkey(rp_id: str, user_name: str, challenge: str) -> str = "vein_webauthn_register"
+    fn assert_passkey(rp_id: str, challenge: str) -> str = "vein_webauthn_assert"
+}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct PasskeyCredential {
+    pub credential_id: str,
+    pub rp_id: str,
+    pub user_name: str,
+    pub authenticator: str,
+}
+
+pub struct WebAuthnPlugin {}
+
+impl WebAuthnPlugin {
+    pub fn init() -> WebAuthnPlugin { WebAuthnPlugin {} }
+}
+
+impl Plugin for WebAuthnPlugin {
+    fn name(self) -> str { "vein-plugin-webauthn" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:webauthn|register_passkey",
+                required_permission: "webauthn:default",
+                declared_effects: ["vein.plugins.webauthn.NativeWebAuthnSys", "std.sys.Fs"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ rp_id: str, user_name: str, challenge: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "rp_id, user_name, challenge 필드가 필요합니다." }
+                    NativeWebAuthnSys.register_passkey(req.rp_id, req.user_name, req.challenge)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:webauthn|authenticate_passkey",
+                required_permission: "webauthn:default",
+                declared_effects: ["vein.plugins.webauthn.NativeWebAuthnSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ rp_id: str, challenge: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "rp_id, challenge 필드가 필요합니다." }
+                    NativeWebAuthnSys.assert_passkey(req.rp_id, req.challenge)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:webauthn|list_credentials",
+                required_permission: "webauthn:default",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(_raw) {
+                    std.sys.Fs.read_to_string("/vault/passkeys.json") ?? "[]"
+                },
+            })
+    }
+}

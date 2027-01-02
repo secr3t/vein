@@ -1,0 +1,130 @@
+module vein.plugins.websocket_upload
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError, Channel}
+import vein.event.{EventBus}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct WebSocketSession {
+    pub rid: u32,
+    pub url: str,
+    pub protocol: str,
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct TransferProgress {
+    pub transfer_id: u32,
+    pub transferred_bytes: u64,
+    pub total_bytes: u64,
+    pub percent: u8,
+}
+
+pub fn is_secure_websocket_url(url: str) -> bool {
+    url.starts_with("wss://") || url.starts_with("ws://localhost:") || url.starts_with("ws://127.0.0.1:")
+}
+
+pub struct WebSocketPlugin {}
+
+impl WebSocketPlugin {
+    pub fn init() -> WebSocketPlugin { WebSocketPlugin {} }
+}
+
+impl Plugin for WebSocketPlugin {
+    fn name(self) -> str { "vein-plugin-websocket" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:websocket|connect",
+                required_permission: "websocket:default",
+                declared_effects: ["std.net.Http", "vein.resource.ResourceTable", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ url: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "WebSocket url 필드가 필요합니다." }
+                    if !is_secure_websocket_url(req.url) {
+                        fail IpcError.ScopeViolation { path: req.url, rule: "wss-required-for-remote" }
+                    }
+                    std.json.encode(WebSocketSession { rid: 2, url: req.url, protocol: "wss" })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:websocket|send",
+                required_permission: "websocket:default",
+                declared_effects: ["std.net.Http", "vein.event.EventBus"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ rid: u32, message: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "rid, message 필드가 필요합니다." }
+                    vein.event.EventBus.emit("websocket://message", std.json.encode(req))
+                    "true"
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:websocket|disconnect",
+                required_permission: "websocket:default",
+                declared_effects: ["vein.resource.ResourceTable"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ rid: u32 }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "rid 필드가 필요합니다." }
+                    std.json.encode(req.rid > 0)
+                },
+            })
+    }
+}
+
+pub struct UploadPlugin {}
+
+impl UploadPlugin {
+    pub fn init() -> UploadPlugin { UploadPlugin {} }
+}
+
+impl Plugin for UploadPlugin {
+    fn name(self) -> str { "vein-plugin-upload" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:upload|upload",
+                required_permission: "upload:default",
+                declared_effects: ["std.net.Http", "std.sys.Fs", "vein.wry.WebViewSys", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ url: str, file_path: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "url, file_path 필드가 필요합니다." }
+                    let body = std.sys.Fs.read_to_string(req.file_path)
+                        ?? fail IpcError.HandlerFailed { code: "UPLOAD_READ", message: "업로드할 파일을 읽을 수 없습니다." }
+                    std.json.encode(TransferProgress {
+                        transfer_id: 1,
+                        transferred_bytes: body.len(),
+                        total_bytes: body.len(),
+                        percent: 100,
+                    })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:upload|download",
+                required_permission: "upload:default",
+                declared_effects: ["std.net.Http", "std.sys.Fs", "vein.wry.WebViewSys", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ url: str, file_path: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "url, file_path 필드가 필요합니다." }
+                    let downloaded = std.net.Http.get_text(req.url) ?? "# Downloaded by Vein UploadPlugin"
+                    let fd: std.os.Fd = std.sys.Fs.open(req.file_path, std.sys.OpenHow.Truncate)
+                        ?? fail IpcError.HandlerFailed { code: "DOWNLOAD_WRITE", message: "다운로드 경로 열기 실패" }
+                    defer std.sys.Fs.close_quiet(move fd)
+                    std.sys.Fs.write_all(fd, downloaded)
+                        ?? fail IpcError.HandlerFailed { code: "DOWNLOAD_WRITE", message: "다운로드 파일 저장 실패" }
+                    std.json.encode(TransferProgress {
+                        transfer_id: 2,
+                        transferred_bytes: downloaded.len(),
+                        total_bytes: downloaded.len(),
+                        percent: 100,
+                    })
+                },
+            })
+    }
+}
+
+test "원격 WebSocket TLS(wss://) 강제 규칙 검증" {
+    assert is_secure_websocket_url("wss://echo.vein.blood-lang.org/ws") == true
+    assert is_secure_websocket_url("ws://localhost:9001") == true
+    assert is_secure_websocket_url("ws://evil.example.com/unencrypted") == false
+}

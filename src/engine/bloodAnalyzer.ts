@@ -18,6 +18,7 @@ export interface ParsedCommand {
   failsErrors: string[];
   filePath: string;
   line: number;
+  bodySource?: string;
 }
 
 export interface ParsedExternService {
@@ -35,11 +36,32 @@ export interface ParsedTestBlock {
   line: number;
 }
 
+export interface ParsedBloodStruct {
+  name: string;
+  fields: Array<{ name: string; type: string }>;
+  filePath: string;
+  line: number;
+}
+
+export interface ParsedBloodEnumVariant {
+  name: string;
+  fields: Array<{ name: string; type: string }>;
+}
+
+export interface ParsedBloodEnum {
+  name: string;
+  variants: ParsedBloodEnumVariant[];
+  filePath: string;
+  line: number;
+}
+
+
 export interface CapabilityConfig {
   identifier: string;
   description?: string;
   platforms?: string[];
   windows: string[];
+  webviews?: string[];
   permissions: string[];
   remote?: {
     urls: string[];
@@ -53,6 +75,15 @@ export interface CapabilityConfig {
       allow: string[];
       deny: string[];
     };
+    websocket?: {
+      urls?: string[];
+    };
+    shell?: {
+      sidecars?: string[];
+    };
+    sql?: {
+      connections?: string[];
+    };
   };
 }
 
@@ -61,6 +92,7 @@ export interface VeinAppConfig {
   version: string;
   identifier: string;
   app?: {
+    withGlobalVein?: boolean;
     windows?: Array<{
       label: string;
       title: string;
@@ -69,15 +101,70 @@ export interface VeinAppConfig {
       resizable?: boolean;
       decorations?: boolean;
       transparent?: boolean;
+      preventOverflow?: boolean;
+      backgroundThrottling?: string;
+      allowLinkPreview?: boolean;
     }>;
     security?: {
       csp?: string;
+      freezePrototype?: boolean;
+      pattern?: {
+        use: 'brownfield' | 'isolation';
+        options?: { dir?: string };
+      };
+      assetProtocol?: {
+        enable: boolean;
+        scope: string[];
+      };
       capabilities?: string[];
     };
   };
   bundle?: {
     active?: boolean;
     targets?: string | string[];
+    externalBin?: string[];
+    macOS?: {
+      minimumSystemVersion?: string;
+      hardenedRuntime?: boolean;
+      entitlements?: string;
+      signingIdentity?: string | null;
+      frameworks?: string[];
+    };
+    windows?: {
+      certificateThumbprint?: string | null;
+      digestAlgorithm?: string;
+      timestampUrl?: string;
+      webviewInstallMode?: { type: string };
+    };
+  };
+  plugins?: {
+    updater?: {
+      active?: boolean;
+      pubkey?: string;
+      endpoints?: string[];
+    };
+    cli?: {
+      description?: string;
+      args?: Array<{
+        name: string;
+        short?: string;
+        takesValue?: boolean;
+        multiple?: boolean;
+        description?: string;
+      }>;
+      subcommands?: Record<
+        string,
+        {
+          description?: string;
+          args?: Array<{
+            name: string;
+            short?: string;
+            takesValue?: boolean;
+          }>;
+        }
+      >;
+    };
+    [key: string]: unknown;
   };
 }
 
@@ -90,6 +177,9 @@ export interface NativeAbiCoverage {
 export interface AnalysisReport {
   diagnostics: BloodDiagnostic[];
   commands: ParsedCommand[];
+  pluginCommands: ParsedCommand[];
+  structs: ParsedBloodStruct[];
+  enums: ParsedBloodEnum[];
   externServices: ParsedExternService[];
   testBlocks: ParsedTestBlock[];
   capabilityConfig: CapabilityConfig | null;
@@ -108,20 +198,35 @@ function parseListInsideBraces(raw: string): string[] {
     .filter(Boolean);
 }
 
+function splitTopLevelCommas(raw: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let start = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === '<' || ch === '(' || ch === '[' || ch === '{') depth++;
+    else if (ch === '>' || ch === ')' || ch === ']' || ch === '}') depth = Math.max(0, depth - 1);
+    else if (ch === ',' && depth === 0) {
+      const seg = raw.slice(start, i).trim();
+      if (seg) parts.push(seg);
+      start = i + 1;
+    }
+  }
+  const tail = raw.slice(start).trim();
+  if (tail) parts.push(tail);
+  return parts;
+}
+
 function parseParams(raw: string): Array<{ name: string; type: string }> {
   if (!raw.trim()) return [];
-  return raw
-    .split(',')
-    .map((segment) => segment.trim())
-    .filter(Boolean)
-    .map((segment) => {
-      const idx = segment.indexOf(':');
-      if (idx === -1) return { name: segment, type: 'unknown' };
-      return {
-        name: segment.slice(0, idx).trim(),
-        type: segment.slice(idx + 1).trim(),
-      };
-    });
+  return splitTopLevelCommas(raw).map((segment) => {
+    const idx = segment.indexOf(':');
+    if (idx === -1) return { name: segment, type: 'unknown' };
+    return {
+      name: segment.slice(0, idx).trim(),
+      type: segment.slice(idx + 1).trim(),
+    };
+  });
 }
 
 function extractFfiPackagesFromBloodToml(toml: string): string[] {
@@ -191,6 +296,9 @@ function checkBalancedBraces(filePath: string, content: string): BloodDiagnostic
 export function analyzeWorkspace(files: Record<string, string>): AnalysisReport {
   const diagnostics: BloodDiagnostic[] = [];
   const commands: ParsedCommand[] = [];
+  const pluginCommands: ParsedCommand[] = [];
+  const structs: ParsedBloodStruct[] = [];
+  const enums: ParsedBloodEnum[] = [];
   const externServices: ParsedExternService[] = [];
   const testBlocks: ParsedTestBlock[] = [];
 
@@ -325,28 +433,19 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
         if (fnMatch) {
           const name = fnMatch[1];
           const params = parseParams(fnMatch[2]);
-          const returnType = fnMatch[3].trim();
+          const returnType = fnMatch[3].replace(/\s*\/\s*pure\s*$/, '').trim();
           const needsMatch = sigText.match(/needs\s*\{([^}]+)\}/);
           const failsMatch = sigText.match(/fails\s*\{([^}]+)\}/);
           const needsEffects = needsMatch ? parseListInsideBraces(needsMatch[1]) : [];
           const failsErrors = failsMatch ? parseListInsideBraces(failsMatch[1]) : [];
 
-          commands.push({
-            name,
-            permission,
-            params,
-            returnType,
-            needsEffects,
-            failsErrors,
-            filePath,
-            line: fnLine,
-          });
-
           let depth = 0;
           let started = false;
           let bodyText = '';
           for (let b = bodyStartLine; b < lines.length; b++) {
-            const bl = lines[b];
+            const rawLine = lines[b];
+            const firstBraceIdx = b === bodyStartLine ? rawLine.indexOf('{') : -1;
+            const bl = firstBraceIdx >= 0 ? rawLine.slice(firstBraceIdx) : rawLine;
             for (const ch of bl) {
               if (ch === '{') {
                 depth++;
@@ -359,6 +458,18 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
             if (started && depth <= 0) break;
           }
 
+          commands.push({
+            name,
+            permission,
+            params,
+            returnType,
+            needsEffects,
+            failsErrors,
+            filePath,
+            line: fnLine,
+            bodySource: bodyText,
+          });
+
           if (bodyText.includes('std.sys.Fs.') && !needsEffects.includes('std.sys.Fs')) {
             diagnostics.push({
               id: `${filePath}:effect-fs:${fnLine}`,
@@ -367,6 +478,39 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
               severity: 'error',
               code: 'E0401',
               message: `함수 \`${name}\`이 std.sys.Fs를 호출하지만 시그니처에 \`needs { std.sys.Fs }\` 선언이 누락되었습니다.`,
+            });
+          }
+
+          if (bodyText.includes('std.net.Http.') && !needsEffects.includes('std.net.Http')) {
+            diagnostics.push({
+              id: `${filePath}:effect-http:${fnLine}`,
+              filePath,
+              line: fnLine,
+              severity: 'error',
+              code: 'E0403',
+              message: `함수 \`${name}\`이 std.net.Http를 호출하지만 시그니처에 \`needs { std.net.Http }\` 선언이 누락되었습니다.`,
+            });
+          }
+
+          if (bodyText.includes('std.sys.Process.') && !needsEffects.includes('std.sys.Process')) {
+            diagnostics.push({
+              id: `${filePath}:effect-proc:${fnLine}`,
+              filePath,
+              line: fnLine,
+              severity: 'error',
+              code: 'E0404',
+              message: `함수 \`${name}\`이 std.sys.Process를 호출하지만 시그니처에 \`needs { std.sys.Process }\` 선언이 누락되었습니다.`,
+            });
+          }
+
+          if (bodyText.includes('std.db.Sql.') && !needsEffects.includes('std.db.Sql')) {
+            diagnostics.push({
+              id: `${filePath}:effect-sql:${fnLine}`,
+              filePath,
+              line: fnLine,
+              severity: 'error',
+              code: 'E0405',
+              message: `함수 \`${name}\`이 std.db.Sql을 호출하지만 시그니처에 \`needs { std.db.Sql }\` 선언이 누락되었습니다.`,
             });
           }
 
@@ -391,6 +535,32 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
               message: `커맨드 \`${name}\`이 요구하는 권한 \`${permission}\`이 현재 capabilities/default.json에서 비활성화되어 있습니다.`,
             });
           }
+        }
+      }
+
+      if (trimmed.includes('CommandMeta {')) {
+        let block = '';
+        for (let k = i; k < Math.min(lines.length, i + 12); k++) {
+          block += ' ' + lines[k].trim();
+          if (lines[k].includes('invoke_fn')) break;
+        }
+        const nameMatch = block.match(/name:\s*"([^"]+)"/);
+        const permMatch = block.match(/required_permission:\s*"([^"]*)"/);
+        const effMatch = block.match(/declared_effects:\s*\[([^\]]*)\]/);
+        if (nameMatch) {
+          const effects = effMatch
+            ? Array.from(effMatch[1].matchAll(/"([^"]+)"/g)).map((m) => m[1])
+            : [];
+          pluginCommands.push({
+            name: nameMatch[1],
+            permission: permMatch ? permMatch[1] : '',
+            params: [{ name: 'raw', type: 'str' }],
+            returnType: 'str',
+            needsEffects: effects,
+            failsErrors: ['IpcError'],
+            filePath,
+            line: i + 1,
+          });
         }
       }
 
@@ -442,6 +612,40 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
           line: i + 1,
         });
       }
+
+      const structMatch = trimmed.match(/^pub\s+struct\s+([A-Za-z0-9_]+)(?:<[^>]+>)?\s*\{/);
+      if (structMatch && !trimmed.endsWith('}')) {
+        const structName = structMatch[1];
+        const fields: Array<{ name: string; type: string }> = [];
+        for (let k = i + 1; k < Math.min(lines.length, i + 45); k++) {
+          const fl = lines[k].replace(/\/\/.*$/, '').trim();
+          if (fl === '}') break;
+          const fm = fl.replace(/,$/, '').match(/^(?:pub\s+)?([a-zA-Z0-9_]+)\s*:\s*(.+)$/);
+          if (fm) {
+            fields.push({ name: fm[1], type: fm[2].trim() });
+          }
+        }
+        structs.push({ name: structName, fields, filePath, line: i + 1 });
+      }
+
+      const enumMatch = trimmed.match(/^pub\s+enum\s+([A-Za-z0-9_]+)(?:<[^>]+>)?\s*\{/);
+      if (enumMatch && !trimmed.endsWith('}')) {
+        const enumName = enumMatch[1];
+        const variants: ParsedBloodEnumVariant[] = [];
+        for (let k = i + 1; k < Math.min(lines.length, i + 45); k++) {
+          const el = lines[k].replace(/\/\/.*$/, '').trim();
+          if (el === '}') break;
+          if (!el) continue;
+          const vm = el.replace(/,$/, '').match(/^([A-Za-z0-9_]+)(?:\s*\{([^}]*)\})?$/);
+          if (vm) {
+            variants.push({
+              name: vm[1],
+              fields: vm[2] ? parseParams(vm[2]) : [],
+            });
+          }
+        }
+        enums.push({ name: enumName, variants, filePath, line: i + 1 });
+      }
     }
   }
 
@@ -482,6 +686,9 @@ export function analyzeWorkspace(files: Record<string, string>): AnalysisReport 
   return {
     diagnostics,
     commands,
+    pluginCommands,
+    structs,
+    enums,
     externServices,
     testBlocks,
     capabilityConfig,

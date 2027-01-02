@@ -1,0 +1,94 @@
+module vein.plugins.sql
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct SqlExecuteResult {
+    pub rows_affected: u64,
+    pub last_insert_id: i64,
+}
+
+@derive(std.Show, std.json.Codec)
+pub struct SqlQueryPayload {
+    pub db: str,
+    pub query: str,
+    pub values: [str],
+}
+
+// 파라미터화되지 않은 다중 구문(; DROP / ; DELETE) 인젝션을 컴파일/런타임 경계에서 차단합니다.
+pub fn validate_parameterized_sql(query: str) -> bool {
+    let normalized = query.trim().to_upper()
+    if normalized == "" { return false }
+    if normalized.contains("; DROP ") || normalized.contains("; DELETE ") || normalized.contains("--") {
+        return false
+    }
+    true
+}
+
+pub struct SqlPlugin {
+    pub preload_db: str,
+}
+
+impl SqlPlugin {
+    pub fn init(preload_db: str) -> SqlPlugin {
+        SqlPlugin { preload_db }
+    }
+}
+
+impl Plugin for SqlPlugin {
+    fn name(self) -> str { "vein-plugin-sql" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:sql|load",
+                required_permission: "sql:default",
+                declared_effects: ["std.db.Sql", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ db: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "db 연결 URI가 필요합니다." }
+                    let conn = std.db.Sql.connect(req.db)
+                        ?? fail IpcError.HandlerFailed { code: "SQL_CONNECT", message: "DB 연결 실패" }
+                    std.json.encode(conn)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:sql|execute",
+                required_permission: "sql:allow-execute",
+                declared_effects: ["std.db.Sql", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<SqlQueryPayload>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "db, query, values 필드가 필요합니다." }
+                    if !validate_parameterized_sql(req.query) {
+                        fail IpcError.HandlerFailed { code: "SQL_UNSAFE", message: "다중 구문 또는 비파라미터 SQL이 차단되었습니다." }
+                    }
+                    let affected = std.db.Sql.execute(req.db, req.query, req.values)
+                        ?? fail IpcError.HandlerFailed { code: "SQL_EXEC", message: "SQL execute 실패" }
+                    std.json.encode(SqlExecuteResult { rows_affected: affected, last_insert_id: 1 })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:sql|select",
+                required_permission: "sql:default",
+                declared_effects: ["std.db.Sql", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<SqlQueryPayload>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "db, query, values 필드가 필요합니다." }
+                    if !validate_parameterized_sql(req.query) {
+                        fail IpcError.HandlerFailed { code: "SQL_UNSAFE", message: "비안전 SQL SELECT 차단" }
+                    }
+                    let rows_json = std.db.Sql.query_json(req.db, req.query, req.values)
+                        ?? fail IpcError.HandlerFailed { code: "SQL_SELECT", message: "SQL select 실패" }
+                    rows_json
+                },
+            })
+    }
+}
+
+test "MemSql 주입 및 SQL 다중 구문 인젝션 차단 검증" {
+    provide { std.db.MemSql } {
+        assert validate_parameterized_sql("SELECT id, title FROM notes_index WHERE tag = $1") == true
+        assert validate_parameterized_sql("SELECT * FROM notes_index; DROP TABLE notes_index") == false
+    }
+}

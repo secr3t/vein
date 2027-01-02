@@ -1,7 +1,7 @@
 {
   "$schema": "https://vein.blood-lang.org/schema/v2/config.json",
   "productName": "Vein Notes",
-  "version": "0.0.1",
+  "version": "0.2.0",
   "identifier": "org.blood.vein.notes",
   "build": {
     "frontendDist": "./examples/notes-app/ui",
@@ -25,23 +25,43 @@
         "height": 640,
         "resizable": true,
         "decorations": true,
-        "transparent": false
+        "transparent": false,
+        "preventOverflow": true,
+        "backgroundThrottling": "suspend",
+        "allowLinkPreview": false
       }
     ],
     "security": {
-      "csp": "default-src 'self' vein://localhost; script-src 'self'; style-src 'self' 'unsafe-inline'",
+      "csp": "default-src 'self' vein://localhost asset://localhost vein-media://localhost; script-src 'self'; style-src 'self' 'unsafe-inline'",
+      "freezePrototype": true,
+      "pattern": {
+        "use": "isolation",
+        "options": {
+          "dir": "../dist-isolation"
+        }
+      },
+      "assetProtocol": {
+        "enable": true,
+        "scope": ["/notes/*", "/workspace/*"]
+      },
       "capabilities": ["default", "mobile"]
     }
   },
   "bundle": {
     "active": true,
     "targets": "all",
+    "externalBin": ["binaries/vein-worker"],
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/icon.icns", "icons/icon.ico"],
     "macOS": {
       "minimumSystemVersion": "15.0",
-      "frameworks": ["Cocoa", "WebKit", "UserNotifications"]
+      "entitlements": "native/macos/entitlements.plist",
+      "signingIdentity": "Developer ID Application: Vein Blood Team (VEIN99TEAM)",
+      "frameworks": ["Cocoa", "WebKit", "UserNotifications", "Security", "LocalAuthentication", "CoreLocation"]
     },
     "windows": {
+      "certificateThumbprint": null,
+      "digestAlgorithm": "sha256",
+      "timestampUrl": "http://timestamp.digicert.com",
       "webviewInstallMode": { "type": "downloadBootstrapper" },
       "nsis": { "installMode": "currentUser", "languages": ["Korean", "English"] },
       "wix": { "language": "ko-KR" }
@@ -66,6 +86,21 @@
     "deep-link": {
       "desktop": {
         "schemes": ["vein-notes"]
+      }
+    },
+    "sql": {
+      "preload": ["sqlite:notes.db"]
+    },
+    "cli": {
+      "description": "Vein Notes Desktop & Vault CLI",
+      "args": [
+        { "name": "workspace", "short": "w", "takesValue": true },
+        { "name": "verbose", "short": "v", "takesValue": false }
+      ],
+      "subcommands": {
+        "sync": { "description": "Sync local Markdown notes with SQLite index" },
+        "export": { "description": "Stream export encrypted backup bundle" },
+        "doctor": { "description": "Verify Blood runtime, WebView, and C ABI diagnostics" }
       }
     }
   }

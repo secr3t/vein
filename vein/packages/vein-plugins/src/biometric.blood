@@ -1,0 +1,66 @@
+module vein.plugins.biometric
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+pub extern service NativeBiometricSys {
+    fn check_status() -> u8 = "vein_biometric_status"
+    fn authenticate(reason: str) -> u8 = "vein_biometric_authenticate"
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct BiometricStatus {
+    pub is_available: bool,
+    pub biometry_type: str,
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct BiometricAuthResult {
+    pub verified: bool,
+    pub method: str,
+    pub reason: str,
+}
+
+pub struct BiometricPlugin {}
+
+impl BiometricPlugin {
+    pub fn init() -> BiometricPlugin { BiometricPlugin {} }
+}
+
+impl Plugin for BiometricPlugin {
+    fn name(self) -> str { "vein-plugin-biometric" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:biometric|status",
+                required_permission: "biometric:default",
+                declared_effects: ["vein.plugins.biometric.NativeBiometricSys"],
+                invoke_fn: fn(_raw) {
+                    let available = NativeBiometricSys.check_status() != 0
+                    std.json.encode(BiometricStatus {
+                        is_available: available,
+                        biometry_type: if available { "TouchID_Or_WindowsHello" } else { "None" },
+                    })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:biometric|authenticate",
+                required_permission: "biometric:default",
+                declared_effects: ["vein.plugins.biometric.NativeBiometricSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ reason: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "reason 문자열이 필요합니다." }
+                    let ok = NativeBiometricSys.authenticate(req.reason) != 0
+                    if !ok {
+                        fail IpcError.HandlerFailed { code: "BIOMETRIC_DENIED", message: "생체인증에 실패했습니다." }
+                    }
+                    std.json.encode(BiometricAuthResult {
+                        verified: true,
+                        method: "TouchID_Or_WindowsHello",
+                        reason: req.reason,
+                    })
+                },
+            })
+    }
+}

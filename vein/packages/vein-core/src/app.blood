@@ -1,13 +1,27 @@
 module vein.app
 
 import vein.tao.{EventLoop, WindowConfig, WindowEvent, WindowHandle}
-import vein.wry.{WebView, WebViewConfig}
+import vein.wry.{WebView, WebViewConfig, ChildWebViewBounds}
 import vein.ipc.{IpcRouter, IpcError, IpcRequest}
 import vein.acl.{Capability}
+import vein.resource.{ResourceTable}
 
 pub trait Plugin {
     fn name(self) -> str
     fn register_commands(self, router: IpcRouter) -> IpcRouter
+}
+
+// Tauri v2.3+ ExitRequestApi: RunEvent::ExitRequested에서 종료 취소를 허용합니다.
+@derive(Copy, std.Eq, std.Show)
+pub struct ExitRequestApi {
+    pub should_prevent: bool,
+}
+
+impl ExitRequestApi {
+    pub fn prevent_exit(mut self) -> ExitRequestApi {
+        self.should_prevent = true
+        self
+    }
 }
 
 @derive(std.Show, std.json.Codec)
@@ -24,6 +38,7 @@ pub service AppHandle {
     fn identifier() -> str
     fn webview_engine_name() -> str
     fn window_count() -> u32
+    fn set_dock_visibility(visible: bool) -> ()
     fn get_webview_window(label: str) -> WebviewWindow fails { IpcError }
     fn create_window(cfg: WindowConfig) -> WebviewWindow fails { IpcError }
 }
@@ -32,6 +47,7 @@ pub struct WebviewWindow {
     pub label: str,
     pub native_window: WindowHandle,
     pub webview: WebView,
+    pub children: [WebView],
 }
 
 impl WebviewWindow {
@@ -42,16 +58,38 @@ impl WebviewWindow {
         vein.tao.NativeWindowSys.set_title(self.native_window.raw_id, title)
     }
 
+    pub fn navigate(self, url: str) -> ()
+        needs { vein.wry.WebViewSys }
+    {
+        vein.wry.WebViewSys.eval_js(self.webview.raw_id, "window.location.assign('${url}');")
+    }
+
     pub fn eval(self, js: str) -> ()
         needs { vein.wry.WebViewSys }
     {
         vein.wry.WebViewSys.eval_js(self.webview.raw_id, js)
+    }
+
+    // Tauri v2 Multiwebview: 단일 OS 네이티브 윈도우 내부에 독립된 자식 WebView를 부착합니다.
+    pub fn add_child(
+        mut self,
+        child_label: str,
+        entry_url: str,
+        bounds: ChildWebViewBounds,
+    ) -> (WebviewWindow, WebView)
+        needs { vein.wry.WebViewSys }
+    {
+        let child = WebView.attach_child(self.native_window, child_label, entry_url, bounds)
+        self.children.push(child)
+        (self, child)
     }
 }
 
 pub struct Builder {
     router: IpcRouter,
     plugins: [str],
+    protocols: [str],
+    resources: ResourceTable,
     setup_hook: fn(AppHandle) -> (),
 }
 
@@ -60,6 +98,8 @@ impl Builder {
         Builder {
             router: IpcRouter.new(),
             plugins: [],
+            protocols: ["vein", "asset"],
+            resources: ResourceTable.new(),
             setup_hook: fn(_) {},
         }
     }
@@ -70,8 +110,16 @@ impl Builder {
         self
     }
 
+    pub fn register_uri_scheme_protocol(mut self, scheme: str) -> Builder {
+        if !self.protocols.contains(scheme) {
+            self.protocols.push(scheme)
+        }
+        self
+    }
+
+    // 기존 plugin 커맨드를 덮어쓰지 않고 병합합니다 (Tauri v2 Builder 동작과 100% 동일).
     pub fn invoke_handler(mut self, router: IpcRouter) -> Builder {
-        self.router = router
+        self.router = self.router.merge(router)
         self
     }
 
@@ -87,12 +135,16 @@ impl Builder {
         let mut event_loop = EventLoop.create()
         for win_cfg in ctx.windows {
             let win_handle = event_loop.create_window(win_cfg)
-            let _wv = WebView.attach(win_handle, WebViewConfig {
+            let wv = WebView.attach(win_handle, WebViewConfig {
                 label: win_cfg.label,
                 protocol_scheme: "vein",
                 csp: ctx.csp,
                 entry_url: "vein://localhost/index.html",
+                init_script_all_frames: true,
             })
+            for scheme in self.protocols {
+                vein.wry.WebViewSys.register_protocol(wv.raw_id, scheme)
+            }
         }
 
         event_loop.run(fn(ev: WindowEvent) {

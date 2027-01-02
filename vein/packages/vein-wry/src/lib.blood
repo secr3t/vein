@@ -9,12 +9,22 @@ pub struct ProtocolResponse {
     pub content_len: u64,
 }
 
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct ChildWebViewBounds {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+    pub auto_resize: bool,
+}
+
 @derive(std.Show)
 pub struct WebViewConfig {
     pub label: str,
     pub protocol_scheme: str,
     pub csp: str,
     pub entry_url: str,
+    pub init_script_all_frames: bool,
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -25,6 +35,8 @@ pub struct WebView {
 
 pub extern service WebViewSys {
     fn attach_webview(window_id: u64, entry_url: str, csp: str) -> u64 = "vein_wry_attach"
+    fn attach_child_webview(window_id: u64, label: str, entry_url: str, x: u32, y: u32, width: u32, height: u32) -> u64 = "vein_wry_attach_child"
+    fn add_init_script(webview_id: u64, script: str, all_frames: u8) -> () = "vein_wry_add_init_script"
     fn register_protocol(webview_id: u64, scheme: str) -> () = "vein_wry_register_protocol"
     fn eval_js(webview_id: u64, script: str) -> () = "vein_wry_eval_js"
     fn eval_js_by_label(label: str, script: str) -> () = "vein_wry_eval_js_label"
@@ -42,7 +54,31 @@ impl WebView {
     {
         let id = WebViewSys.attach_webview(window.raw_id, cfg.entry_url, cfg.csp)
         WebViewSys.register_protocol(id, cfg.protocol_scheme)
-        WebViewSys.eval_js(id, "window.__VEIN_IPC_READY__ = true;")
+        WebViewSys.add_init_script(
+            id,
+            "Object.freeze(Object.prototype); window.__VEIN_IPC_READY__ = true;",
+            if cfg.init_script_all_frames { 1 } else { 0 },
+        )
         WebView { raw_id: id, label: cfg.label }
+    }
+
+    pub fn attach_child(
+        window: WindowHandle,
+        label: str,
+        entry_url: str,
+        bounds: ChildWebViewBounds,
+    ) -> WebView
+        needs { WebViewSys }
+    {
+        let id = WebViewSys.attach_child_webview(
+            window.raw_id,
+            label,
+            entry_url,
+            bounds.x,
+            bounds.y,
+            bounds.width,
+            bounds.height,
+        )
+        WebView { raw_id: id, label }
     }
 }

@@ -1,0 +1,111 @@
+module vein.plugins.positioner_protocol
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct PositionedOrigin {
+    pub preset: str,
+    pub x: i32,
+    pub y: i32,
+}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct CustomSchemeResponse {
+    pub uri: str,
+    pub scheme: str,
+    pub status: u16,
+    pub mime_type: str,
+    pub body_preview: str,
+}
+
+// Tauri v2 plugin-positioner 9개 표준 프리셋 및 TrayCenter 좌표 계산기 (1440x900 기준)
+pub fn compute_preset_coordinates(preset: str, win_w: i32, win_h: i32) -> (i32, i32) {
+    let screen_w: i32 = 1440
+    let screen_h: i32 = 900
+    match preset {
+        "TopLeft" => (24, 36),
+        "TopRight" => (screen_w - win_w - 24, 36),
+        "BottomLeft" => (24, screen_h - win_h - 48),
+        "BottomRight" => (screen_w - win_w - 24, screen_h - win_h - 48),
+        "TopCenter" => ((screen_w - win_w) / 2, 36),
+        "BottomCenter" => ((screen_w - win_w) / 2, screen_h - win_h - 48),
+        "Center" => ((screen_w - win_w) / 2, (screen_h - win_h) / 2),
+        "TrayCenter" => (screen_w - win_w - 96, 34),
+        "TrayBottomCenter" => (screen_w - win_w - 96, screen_h - win_h - 52),
+        _ => ((screen_w - win_w) / 2, (screen_h - win_h) / 2),
+    }
+}
+
+pub struct PositionerPlugin {}
+
+impl PositionerPlugin {
+    pub fn init() -> PositionerPlugin { PositionerPlugin {} }
+}
+
+impl Plugin for PositionerPlugin {
+    fn name(self) -> str { "vein-plugin-positioner" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:positioner|move_window",
+            required_permission: "positioner:default",
+            declared_effects: ["vein.tao.NativeWindowSys"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ preset: str }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "preset(TopRight, Center, TrayCenter 등) 필드가 필요합니다." }
+                let (x, y) = compute_preset_coordinates(req.preset, 980, 640)
+                vein.tao.NativeWindowSys.set_position(1, x, y)
+                std.json.encode(PositionedOrigin { preset: req.preset, x, y })
+            },
+        })
+    }
+}
+
+pub struct CustomProtocolPlugin {
+    pub scheme: str,
+}
+
+impl CustomProtocolPlugin {
+    pub fn init(scheme: str) -> CustomProtocolPlugin {
+        CustomProtocolPlugin { scheme }
+    }
+}
+
+impl Plugin for CustomProtocolPlugin {
+    fn name(self) -> str { "vein-custom-uri-protocol" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "core:protocol|fetch_custom_scheme",
+            required_permission: "core:protocol:allow-custom-scheme",
+            declared_effects: ["std.sys.Fs", "vein.wry.WebViewSys"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ uri: str }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "커스텀 스킴 uri 필드가 필요합니다." }
+                let prefix = "${self.scheme}://localhost"
+                if !req.uri.starts_with(prefix) {
+                    fail IpcError.ScopeViolation { path: req.uri, rule: "unregistered-uri-scheme" }
+                }
+                let virt_path = req.uri.trim_prefix(prefix)
+                let body = std.sys.Fs.read_to_string(virt_path) ?? ""
+                std.json.encode(CustomSchemeResponse {
+                    uri: req.uri,
+                    scheme: self.scheme,
+                    status: if body != "" { 200 } else { 404 },
+                    mime_type: if virt_path.ends_with(".md") { "text/markdown; charset=utf-8" } else { "application/octet-stream" },
+                    body_preview: body,
+                })
+            },
+        })
+    }
+}
+
+test "TrayCenter 및 Center 프리셋 좌표 계산 검증" {
+    let (cx, cy) = compute_preset_coordinates("Center", 980, 640)
+    assert cx == 230
+    assert cy == 130
+    let (tx, ty) = compute_preset_coordinates("TrayCenter", 980, 640)
+    assert tx == 364
+    assert ty == 34
+}

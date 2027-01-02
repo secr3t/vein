@@ -1,0 +1,75 @@
+module vein.resource
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+pub type ResourceId = u32
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct ResourceEntry {
+    pub rid: ResourceId,
+    pub type_name: str,
+    pub label: str,
+}
+
+pub struct ResourceTable {
+    next_rid: ResourceId,
+    entries: std.collections.Map<ResourceId, ResourceEntry>,
+}
+
+impl ResourceTable {
+    pub fn new() -> ResourceTable {
+        ResourceTable {
+            next_rid: 1,
+            entries: std.collections.Map.new(),
+        }
+    }
+
+    pub fn add(mut self, type_name: str, label: str) -> (ResourceTable, ResourceId) {
+        let rid = self.next_rid
+        self.next_rid = rid + 1
+        self.entries.insert(rid, ResourceEntry { rid, type_name, label })
+        (self, rid)
+    }
+
+    pub fn get(self, rid: ResourceId) -> ResourceEntry fails { IpcError } {
+        self.entries.get(rid)
+            ?? fail IpcError.HandlerFailed { code: "BAD_RID", message: "유효하지 않거나 이미 닫힌 ResourceId(${rid})입니다." }
+    }
+
+    pub fn close(mut self, rid: ResourceId) -> (ResourceTable, bool) {
+        let existed = self.entries.remove(rid) != .None
+        (self, existed)
+    }
+}
+
+pub struct ResourcePlugin {}
+impl ResourcePlugin {
+    pub fn init() -> ResourcePlugin { ResourcePlugin {} }
+}
+
+impl Plugin for ResourcePlugin {
+    fn name(self) -> str { "vein-plugin-resources" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:resources|close",
+            required_permission: "core:resources:allow-close",
+            declared_effects: [],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ rid: u32 }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "rid(u32) 필드가 필요합니다." }
+                std.json.encode(req.rid > 0)
+            },
+        })
+    }
+}
+
+test "ResourceTable rid 할당·조회·close 생명주기 검증" {
+    let table = ResourceTable.new()
+    let (table2, rid) = table.add("vein.image.Image", "tray-icon.png")
+    let entry = table2.get(rid)?
+    assert entry.type_name == "vein.image.Image"
+    let (_, closed) = table2.close(rid)
+    assert closed == true
+}

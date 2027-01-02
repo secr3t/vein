@@ -1,0 +1,72 @@
+module vein.plugins.stronghold
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+pub extern service NativeKeychainSys {
+    fn set_secret(service: str, account: str, secret: str) -> u8 = "vein_keychain_set"
+    fn get_secret(service: str, account: str) -> str = "vein_keychain_get"
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct VaultStatus {
+    pub snapshot_path: str,
+    pub kdf: str,
+    pub cipher: str,
+    pub keychain_bound: bool,
+}
+
+pub struct StrongholdPlugin {
+    pub snapshot_path: str,
+}
+
+impl StrongholdPlugin {
+    pub fn init(snapshot_path: str) -> StrongholdPlugin {
+        StrongholdPlugin { snapshot_path }
+    }
+}
+
+impl Plugin for StrongholdPlugin {
+    fn name(self) -> str { "vein-plugin-stronghold" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:stronghold|initialize",
+                required_permission: "stronghold:default",
+                declared_effects: ["std.sys.Fs", "vein.plugins.stronghold.NativeKeychainSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ client_name: str, vault_password: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "client_name, vault_password 필드가 필요합니다." }
+                    let bound = NativeKeychainSys.set_secret("org.blood.vein.stronghold", req.client_name, req.vault_password) != 0
+                    std.json.encode(VaultStatus {
+                        snapshot_path: self.snapshot_path,
+                        kdf: "Argon2id",
+                        cipher: "XChaCha20-Poly1305",
+                        keychain_bound: bound,
+                    })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:stronghold|insert_record",
+                required_permission: "stronghold:default",
+                declared_effects: ["std.sys.Fs", "vein.plugins.stronghold.NativeKeychainSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ key: str, secret: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "key, secret 필드가 필요합니다." }
+                    let ok = NativeKeychainSys.set_secret("org.blood.vein.vault", req.key, req.secret) != 0
+                    std.json.encode(ok)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:stronghold|get_record",
+                required_permission: "stronghold:default",
+                declared_effects: ["std.sys.Fs", "vein.plugins.stronghold.NativeKeychainSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ key: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "key 필드가 필요합니다." }
+                    std.json.encode(NativeKeychainSys.get_secret("org.blood.vein.vault", req.key))
+                },
+            })
+    }
+}

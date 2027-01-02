@@ -1,6 +1,6 @@
 module vein.ipc
 
-import vein.acl.{AclPolicy, AclError}
+import vein.acl.{AclPolicy}
 
 @derive(std.Show)
 pub enum IpcBody {
@@ -8,18 +8,29 @@ pub enum IpcBody {
     RawBytes { bytes: [u8] },
 }
 
+// Tauri v2 app.security.pattern (Brownfield vs Isolation 샌드박스 iframe 암호화 검증)
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub enum SecurityPattern {
+    Brownfield,
+    Isolation { origin: str, aes_gcm_tag: str },
+}
+
 @derive(Copy, std.Eq, std.Show, std.json.Codec)
 pub struct IpcRequest {
     pub id: u64,
     pub window_label: str,
+    pub webview_label: str,
+    pub origin_url: str,
     pub command: str,
     pub payload_json: str,
     pub is_raw_binary: bool,
+    pub isolation_token: str,
 }
 
 @derive(std.Show, std.json.Codec)
 pub enum IpcResponse {
     Ok { id: u64, data_json: str, elapsed_us: u64 },
+    OkRaw { id: u64, bytes: [u8], mime: str, elapsed_us: u64 },
     Err { id: u64, error: IpcError },
 }
 
@@ -28,6 +39,7 @@ pub enum IpcError {
     CommandNotFound { command: str },
     PermissionDenied { command: str, required: str, window_label: str },
     ScopeViolation { path: str, rule: str },
+    IsolationRejected { reason: str },
     DeserializationFailed { message: str },
     HandlerFailed { code: str, message: str },
     WindowNotFound { label: str },
@@ -41,12 +53,21 @@ pub struct CommandMeta {
 }
 
 pub struct IpcRouter {
+    pub pattern: SecurityPattern,
     commands: std.collections.Map<str, CommandMeta>,
 }
 
 impl IpcRouter {
     pub fn new() -> IpcRouter {
-        IpcRouter { commands: std.collections.Map.new() }
+        IpcRouter {
+            pattern: SecurityPattern.Brownfield,
+            commands: std.collections.Map.new(),
+        }
+    }
+
+    pub fn with_pattern(mut self, pattern: SecurityPattern) -> IpcRouter {
+        self.pattern = pattern
+        self
     }
 
     pub fn register(mut self, meta: CommandMeta) -> IpcRouter {
@@ -54,18 +75,41 @@ impl IpcRouter {
         self
     }
 
-    // ACL 정책과 Blood 이펙트 경계를 통과한 요청만 네이티브 핸들러로 디스패치합니다.
+    // Builder.plugin()과 Builder.invoke_handler() 호출 순서와 무관하게 모든 커맨드를 안전하게 병합합니다.
+    pub fn merge(mut self, other: IpcRouter) -> IpcRouter {
+        for (name, meta) in other.commands {
+            self.commands.insert(name, meta)
+        }
+        self
+    }
+
+    pub fn verify_isolation(self, req: IpcRequest) -> () fails { IpcError } {
+        match self.pattern {
+            .Brownfield => (),
+            .Isolation { aes_gcm_tag, .. } => {
+                if !req.isolation_token.starts_with(aes_gcm_tag) {
+                    fail IpcError.IsolationRejected { reason: "유효하지 않은 Isolation AES-GCM 프레임 서명입니다." }
+                }
+            },
+        }
+    }
+
+    // Isolation 패턴, ACL 정책, Blood 이펙트 경계를 모두 통과한 요청만 핸들러로 디스패치합니다.
     pub fn dispatch(self, req: IpcRequest) -> IpcResponse
         needs { vein.acl.AclPolicy, std.sys.Clock }
     {
         let started = std.sys.Clock.monotonic_us()
         try {
+            self.verify_isolation(req)?
+
             let meta = self.commands.get(req.command)
                 ?? fail IpcError.CommandNotFound { command: req.command }
 
             if meta.required_permission != "" {
                 vein.acl.AclPolicy.verify(
                     req.window_label,
+                    req.webview_label,
+                    req.origin_url,
                     meta.required_permission,
                     req.payload_json,
                 )?
@@ -80,33 +124,41 @@ impl IpcRouter {
     }
 }
 
-// 대용량 스트리밍 응답을 위한 Tauri v2 Channel<T> 동등 구현
+// Tauri v2 Channel<T> 동등 구현: 순서 보장 인덱스(index)와 함께 스트리밍 청크를 전송합니다.
 pub struct Channel<T> {
     pub channel_id: u64,
     pub window_label: str,
+    pub next_index: u64,
 }
 
 impl<T: std.json.Codec> Channel<T> {
-    pub fn send(self, chunk: T) -> ()
+    pub fn send(mut self, chunk: T) -> ()
         needs { vein.wry.WebViewSys }
         fails { IpcError }
     {
         let json = std.json.encode(chunk)
             ?? fail IpcError.HandlerFailed { code: "ENCODE", message: "직렬화 오류" }
-        let script = "window.__VEIN_INTERNALS__.dispatchChannel(${self.channel_id}, ${json});"
+        let idx = self.next_index
+        self.next_index = idx + 1
+        let script = "window.__VEIN_INTERNALS__.dispatchChannel(${self.channel_id}, ${idx}, ${json});"
         vein.wry.WebViewSys.eval_js_by_label(self.window_label, script)
     }
 }
 
-test "미등록 커맨드 호출 시 CommandNotFound 반환" {
+test "미등록 커맨드 호출 시 CommandNotFound 및 IpcRouter 병합 검증" {
     provide { vein.acl.PermissivePolicy, std.sys.FixedClock } {
-        let router = IpcRouter.new()
+        let r1 = IpcRouter.new()
+        let r2 = IpcRouter.new()
+        let router = r1.merge(r2)
         let res = router.dispatch(IpcRequest {
             id: 1,
             window_label: "main",
+            webview_label: "main",
+            origin_url: "vein://localhost/index.html",
             command: "unknown_cmd",
             payload_json: "{}",
             is_raw_binary: false,
+            isolation_token: "",
         })
         match res {
             .Err { error: .CommandNotFound { command }, .. } => assert command == "unknown_cmd",

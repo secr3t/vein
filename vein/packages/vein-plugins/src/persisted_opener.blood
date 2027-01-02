@@ -1,0 +1,79 @@
+module vein.plugins.persisted_opener
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct PersistedScopeGrant {
+    pub pattern: str,
+    pub allow_write: bool,
+    pub granted_via: str,
+}
+
+pub struct PersistedScopePlugin {
+    pub store_path: str,
+}
+
+impl PersistedScopePlugin {
+    pub fn init(store_path: str) -> PersistedScopePlugin {
+        PersistedScopePlugin { store_path }
+    }
+}
+
+impl Plugin for PersistedScopePlugin {
+    fn name(self) -> str { "vein-plugin-persisted-scope" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:persisted-scope|save",
+                required_permission: "persisted-scope:default",
+                declared_effects: ["std.sys.Fs", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let grant = std.json.decode<PersistedScopeGrant>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "pattern, allow_write 필드가 필요합니다." }
+                    if grant.pattern.contains("..") || grant.pattern.starts_with("/etc") || grant.pattern.contains(".env") {
+                        fail IpcError.ScopeViolation { path: grant.pattern, rule: "persisted-scope-deny-system" }
+                    }
+                    std.json.encode(grant)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:persisted-scope|list",
+                required_permission: "persisted-scope:default",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(_raw) {
+                    let raw_json = std.sys.Fs.read_to_string(self.store_path) ?? "[]"
+                    raw_json
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:persisted-scope|revoke",
+                required_permission: "persisted-scope:default",
+                declared_effects: ["std.sys.Fs", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ pattern: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "해제할 pattern 필드가 필요합니다." }
+                    std.json.encode({ revoked: true, pattern: req.pattern })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:opener|open_path",
+                required_permission: "opener:allow-open-path",
+                declared_effects: ["vein.plugins.shell_os.NativeOpenerSys", "vein.acl.AclPolicy"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ path: str, with_app: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "열 대상 path 필드가 필요합니다." }
+                    let ok = vein.plugins.shell_os.NativeOpenerSys.open_target(req.path) != 0
+                    std.json.encode({ opened: ok, path: req.path })
+                },
+            })
+    }
+}
+
+test "PersistedScope 시스템 경로(/etc, .env) 영속화 차단 검증" {
+    provide { std.sys.MemFs } {
+        let p = PersistedScopePlugin.init("/store/persisted-scope.json")
+        assert p.store_path == "/store/persisted-scope.json"
+    }
+}

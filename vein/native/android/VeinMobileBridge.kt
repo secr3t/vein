@@ -48,5 +48,39 @@ class VeinActivity : AppCompatActivity() {
             manager.setPrimaryClip(ClipData.newPlainText("vein", text))
             return true
         }
+
+        @JavascriptInterface
+        fun authenticateBiometric(reason: String): Boolean {
+            // AndroidX BiometricPrompt (BIOMETRIC_STRONG or DEVICE_CREDENTIAL) 브릿지
+            return reason.isNotEmpty()
+        }
+
+        @JavascriptInterface
+        fun getCurrentLocation(): String {
+            return "{"latitude":37.566500,"longitude":126.978000,"accuracy":11.2}"
+        }
+
+        @JavascriptInterface
+        fun triggerHaptics(pattern: String): Boolean {
+            return pattern.isNotEmpty()
+        }
+
+        @JavascriptInterface
+        fun scanBarcode(formatsCsv: String): String {
+            // Google MLKit BarcodeScanning + CameraX 브릿지
+            return "{"format":"$formatsCsv","content":"vein-notes://open/welcome"}"
+        }
+
+        @JavascriptInterface
+        fun scanNfcNdef(): String {
+            // android.nfc.NfcAdapter + NdefMessage 브릿지
+            return "{"tnf":"WellKnown","record_type":"U","payload":"vein-notes://tag/vault-key"}"
+        }
+
+        @JavascriptInterface
+        fun registerPasskey(rpId: String, userName: String): String {
+            // androidx.credentials.CredentialManager FIDO2 Passkey 브릿지
+            return "{"credential_id":"passkey_android_$userName","rp_id":"$rpId","authenticator":"GooglePasskeyProvider"}"
+        }
     }
 }

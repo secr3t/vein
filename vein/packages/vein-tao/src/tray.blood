@@ -1,9 +1,38 @@
 module vein.tao.tray
 
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub enum NativeIcon {
+    None,
+    Folder,
+    StatusAvailable,
+    User,
+    Refresh,
+}
+
 @derive(std.Eq, std.Show, std.json.Codec)
 pub struct MenuItem {
     pub id: str,
     pub label: str,
+}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct Submenu {
+    pub id: str,
+    pub text: str,
+    pub native_icon: NativeIcon,
+    pub icon_path: str,
+    pub items: [MenuItem],
+}
+
+impl Submenu {
+    pub fn with_items(id: str, text: str, items: [MenuItem]) -> Submenu {
+        Submenu { id, text, native_icon: NativeIcon.None, icon_path: "", items }
+    }
+
+    pub fn set_native_icon(mut self, icon: NativeIcon) -> Submenu {
+        self.native_icon = icon
+        self
+    }
 }
 
 @derive(Copy, std.Eq, std.Show)
@@ -16,6 +45,8 @@ pub extern service NativeTraySys {
     fn create_tray(id: str, tooltip: str) -> u64 = "vein_tray_create"
     fn set_menu_json(tray_id: u64, menu_json: str) -> () = "vein_tray_set_menu_json"
     fn destroy_tray(tray_id: u64) -> () = "vein_tray_destroy"
+    fn create_menu(menu_id: str) -> u64 = "vein_menu_create"
+    fn append_menu_item(menu_id: u64, item_id: str, label: str, checked: u8) -> u8 = "vein_menu_append_item"
 }
 
 pub struct TrayIconBuilder {

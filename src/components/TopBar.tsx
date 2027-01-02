@@ -1,6 +1,6 @@
 import { Download } from 'lucide-react';
 
-export type AppTab = 'workspace' | 'runtime' | 'architecture' | 'cli';
+export type AppTab = 'workspace' | 'runtime' | 'architecture' | 'migrate' | 'cli';
 
 interface TopBarProps {
   activeTab: AppTab;
@@ -11,7 +11,8 @@ interface TopBarProps {
 const NAV_ITEMS: Array<{ id: AppTab; label: string }> = [
   { id: 'workspace', label: '워크스페이스' },
   { id: 'runtime', label: '실시간 런타임' },
-  { id: 'architecture', label: '권한 · 아키텍처' },
+  { id: 'architecture', label: '권한 · 보안 감사' },
+  { id: 'migrate', label: 'Tauri 이관' },
   { id: 'cli', label: 'CLI · 테스트' },
 ];
 
@@ -29,7 +30,7 @@ export function TopBar({ activeTab, onSelectTab, onDownloadZip }: TopBarProps) {
 
         <nav
           aria-label="주 메뉴"
-          className="hidden md:flex items-center gap-7 h-full"
+          className="hidden md:flex items-center gap-6 h-full"
         >
           {NAV_ITEMS.map((item) => {
             const isActive = activeTab === item.id;
@@ -64,10 +65,10 @@ export function TopBar({ activeTab, onSelectTab, onDownloadZip }: TopBarProps) {
         </div>
       </div>
 
-      {/* Compact mobile navigation row — keeps total sticky height 88px (10.4% of 844px) with zero clipping */}
+      {/* Compact mobile navigation row — keeps total sticky height 88px (10.4% of 844px) with zero horizontal overflow */}
       <nav
         aria-label="모바일 주 메뉴"
-        className="flex md:hidden items-center justify-between px-3 h-10 border-t border-slate-100 bg-white"
+        className="flex md:hidden items-center justify-between gap-1 overflow-x-auto px-2.5 h-10 border-t border-slate-100 bg-white"
       >
         {NAV_ITEMS.map((item) => {
           const isActive = activeTab === item.id;
@@ -78,7 +79,7 @@ export function TopBar({ activeTab, onSelectTab, onDownloadZip }: TopBarProps) {
               role="tab"
               aria-selected={isActive}
               onClick={() => onSelectTab(item.id)}
-              className={`h-full px-1.5 inline-flex items-center text-xs font-medium border-b-2 whitespace-nowrap shrink-0 cursor-pointer ${
+              className={`h-full px-1 inline-flex items-center text-[11px] font-medium border-b-2 whitespace-nowrap shrink-0 cursor-pointer ${
                 isActive
                   ? 'border-red-700 text-slate-900'
                   : 'border-transparent text-slate-600'

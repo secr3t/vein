@@ -1,4 +1,5 @@
 import { CapabilityConfig } from './bloodAnalyzer';
+import { syncWorkspaceBindings } from './tsBindingsGenerator';
 
 export interface ScaffoldResult {
   ok: boolean;
@@ -12,7 +13,7 @@ export interface ScaffoldResult {
 }
 
 export function sanitizeBloodIdentifier(raw: string): string {
-  return raw
+  return String(raw ?? '')
     .trim()
     .toLowerCase()
     .replace(/[^a-z0-9_]+/g, '_')
@@ -144,6 +145,7 @@ export function scaffoldBloodCommand(
     [mainPath]: updatedMain,
   };
   nextFiles = addPermissionToCapabilities(nextFiles, permission);
+  nextFiles = syncWorkspaceBindings(nextFiles);
 
   return {
     ok: true,
@@ -285,6 +287,7 @@ test "${pascal}Plugin MemFs 단위 테스트" {
   }
 
   nextFiles = addPermissionToCapabilities(nextFiles, permission);
+  nextFiles = syncWorkspaceBindings(nextFiles);
 
   return {
     ok: true,

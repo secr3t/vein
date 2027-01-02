@@ -1,13 +1,16 @@
-import { useState } from 'react';
-import { ArrowRight, Plus, Trash2 } from 'lucide-react';
+import { useMemo, useState } from 'react';
+import { AlertTriangle, ArrowRight, CheckCircle2, Plus, ShieldCheck, Trash2, XCircle } from 'lucide-react';
 import { AnalysisReport } from '../engine/bloodAnalyzer';
+import { auditVeinSecurity } from '../engine/securityAuditor';
 
 interface ArchitectureViewProps {
+  fileContents: Record<string, string>;
   report: AnalysisReport;
   onOpenFile: (path: string) => void;
   onTogglePermission: (permission: string) => void;
   onAddFsScope: (kind: 'allow' | 'deny', pattern: string) => void;
   onRemoveFsScope: (kind: 'allow' | 'deny', pattern: string) => void;
+  onRemediateSecurity: () => void;
 }
 
 const PARITY_ROWS: Array<{
@@ -69,8 +72,8 @@ const PARITY_ROWS: Array<{
   {
     subsystem: 'OS 네이티브 C ABI 브릿지',
     tauriRust: 'objc2 / windows-rs / webkit2gtk-rs 크레이트',
-    veinBlood: 'native/include/vein_abi.h + macOS(.m)·Windows(.cpp)·Linux(.c)',
-    benefit: '단일 C ABI 헤더와 CMake로 3개 OS 네이티브 WebView·윈도우·다이얼로그를 직접 정적 링크',
+    veinBlood: 'native/include/vein_abi.h (40개 심볼) + macOS(.m)·Windows(.cpp)·Linux(.c)',
+    benefit: '단일 C ABI 헤더와 CMake로 3개 OS 네이티브 WebView·생체인증·패스키·NFC·바코드·메뉴를 정적 링크',
     filePath: 'native/include/vein_abi.h',
   },
   {
@@ -112,7 +115,7 @@ const PARITY_ROWS: Array<{
     subsystem: '단축키 · 클립보드 · 알림',
     tauriRust: 'global-shortcut + clipboard-manager + notification',
     veinBlood: 'vein-plugins/src/desktop_ext.blood · NativeDesktopExtSys',
-    benefit: '21개 C ABI 심볼로 macOS·Windows·Linux 전역 단축키와 클립보드를 일관 제어',
+    benefit: '40개 C ABI 심볼로 macOS·Windows·Linux 전역 단축키(등록/해제)와 클립보드를 일관 제어',
     filePath: 'packages/vein-plugins/src/desktop_ext.blood',
   },
   {
@@ -123,6 +126,62 @@ const PARITY_ROWS: Array<{
     filePath: 'packages/vein-plugins/src/store_http.blood',
   },
   {
+    subsystem: '사이드카 · Opener · OS/Process',
+    tauriRust: 'plugin-shell(externalBin) + opener + os + process',
+    veinBlood: 'vein-plugins/src/shell_os.blood · scopes.shell ACL',
+    benefit: '타깃 트리플 접미사 사이드카(vein-worker-<triple>) 화이트리스트 실행과 시스템 URL/폴더 열기 통합',
+    filePath: 'packages/vein-plugins/src/shell_os.blood',
+  },
+  {
+    subsystem: 'SQL 로컬 DB · 이펙트 경계',
+    tauriRust: 'tauri-plugin-sql (sqlx SQLite / Postgres)',
+    veinBlood: 'vein-plugins/src/sql.blood · needs { std.db.Sql } + scopes.sql',
+    benefit: '파라미터 바인딩 검증과 std.db.MemSql 주입으로 실제 DB 파일 없이 SQL 커맨드 단위 테스트',
+    filePath: 'packages/vein-plugins/src/sql.blood',
+  },
+  {
+    subsystem: 'Stronghold 볼트 · OS 키체인',
+    tauriRust: 'tauri-plugin-stronghold + keyring',
+    veinBlood: 'vein-plugins/src/stronghold.blood · NativeKeychainSys',
+    benefit: 'macOS Security.framework · Windows CredWriteW · Linux Secret 키체인과 암호화 볼트 직결',
+    filePath: 'packages/vein-plugins/src/stronghold.blood',
+  },
+  {
+    subsystem: '구조적 로깅 · 윈도우 상태 복원',
+    tauriRust: 'tauri-plugin-log + tauri-plugin-window-state',
+    veinBlood: 'vein-plugins/src/log_window_state.blood',
+    benefit: '레벨별 로그 회전(/logs/vein.log)과 멀티 윈도우 좌표·크기 영속 복원을 MemFs로 통합 검증',
+    filePath: 'packages/vein-plugins/src/log_window_state.blood',
+  },
+  {
+    subsystem: '시스템 자동 실행 · FS 워처',
+    tauriRust: 'tauri-plugin-autostart + plugin-fs::watch',
+    veinBlood: 'vein-plugins/src/autostart_watch.blood · NativeAutostartSys',
+    benefit: 'LaunchAgents / HKCU\\Run / XDG .desktop 자동 실행과 ResourceTable(rid) 파일 감시 통합',
+    filePath: 'packages/vein-plugins/src/autostart_watch.blood',
+  },
+  {
+    subsystem: 'IPC Isolation · 프로토타입 보호',
+    tauriRust: 'tauri::Pattern::Isolation (AES-GCM) + freezePrototype',
+    veinBlood: 'vein.conf.json · SecurityPattern.Isolation',
+    benefit: '샌드박스 Isolation iframe AES-GCM 서명 검증과 Object.prototype 동결로 XSS 권한 상승 차단',
+    filePath: 'packages/vein-core/src/ipc.blood',
+  },
+  {
+    subsystem: 'ResourceTable 핸들 수명주기',
+    tauriRust: 'tauri::ResourceTable + plugin:resources|close',
+    veinBlood: 'vein-core/src/resource.blood · ResourceTable',
+    benefit: '네이티브 메뉴·워처·스트림 포인터 노출 없이 정수 ResourceId(rid)로 안전한 해제 보장',
+    filePath: 'packages/vein-core/src/resource.blood',
+  },
+  {
+    subsystem: 'Multiwebview 자식 뷰 분할',
+    tauriRust: 'tauri::Window::add_child + capabilities webviews',
+    veinBlood: 'vein-core/src/app.blood · vein_wry_attach_child',
+    benefit: '단일 OS 윈도우 내부에 다중 WebView를 분할 배치하고 webviews 라벨 단위로 ACL 권한 격리',
+    filePath: 'packages/vein-core/src/app.blood',
+  },
+  {
     subsystem: '모바일 Swift / Kotlin 브릿지',
     tauriRust: 'Tauri.swift (iOS) + TauriActivity.kt (Android)',
     veinBlood: 'native/ios/VeinMobileBridge.swift + android/VeinMobileBridge.kt',
@@ -130,11 +189,67 @@ const PARITY_ROWS: Array<{
     filePath: 'native/ios/VeinMobileBridge.swift',
   },
   {
-    subsystem: 'CLI 스캐폴딩 · 3-OS CI/CD',
-    tauriRust: 'cargo tauri build --runner cargo-xwin + tauri-action',
-    veinBlood: 'vein-cli (vein add command/plugin + xwin NSIS) + release.yml',
-    benefit: '새 @command/VeinPlugin 코드와 ACL 권한을 자동 생성하고 3-OS CI 매트릭스로 릴리스',
-    filePath: '.github/workflows/release.yml',
+    subsystem: '생체인증 · 위치 · 햅틱 피드백',
+    tauriRust: 'plugin-biometric + plugin-geolocation + plugin-haptics',
+    veinBlood: 'vein-plugins/src/{biometric,geolocation_haptics}.blood',
+    benefit: 'Touch ID(LocalAuthentication)·Windows Hello·BiometricPrompt와 CoreLocation·햅틱을 이펙트로 캡슐화',
+    filePath: 'packages/vein-plugins/src/biometric.blood',
+  },
+  {
+    subsystem: '실시간 WebSocket · 대용량 Upload',
+    tauriRust: 'tauri-plugin-websocket + tauri-plugin-upload',
+    veinBlood: 'vein-plugins/src/websocket_upload.blood · scopes.websocket',
+    benefit: 'wss:// TLS 스코프 강제 ResourceTable 소켓과 HTTP+FS 이중 ACL 검증 스트리밍 업로드/다운로드',
+    filePath: 'packages/vein-plugins/src/websocket_upload.blood',
+  },
+  {
+    subsystem: '트레이 창 배치 · 커스텀 URI 프로토콜',
+    tauriRust: 'plugin-positioner + Builder::register_uri_scheme_protocol',
+    veinBlood: 'vein-plugins/src/positioner_protocol.blood · vein-media://',
+    benefit: 'TrayCenter 등 9개 데스크톱 프리셋 창 배치와 경로 탈출 차단 커스텀 URI 스킴 핸들러 내장',
+    filePath: 'packages/vein-plugins/src/positioner_protocol.blood',
+  },
+  {
+    subsystem: '강타입 TS 바인딩 · 이관 · 서명/공증',
+    tauriRust: 'tauri-specta + cargo tauri migrate / signer + Apple Notary',
+    veinBlood: 'bindings.gen.ts + vein-cli (migrate / bindings / signer / init)',
+    benefit: '다중 파일 ZIP/폴더 이관, 전후 비교 Diff, @command 강타입 TS 클라이언트 자동 생성, Ed25519·공증 통합',
+    filePath: 'examples/notes-app/ui/bindings.gen.ts',
+  },
+  {
+    subsystem: '영속 스코프 · 안전 파일 Opener',
+    tauriRust: 'tauri-plugin-persisted-scope + plugin-opener::open_path',
+    veinBlood: 'vein-plugins/src/persisted_opener.blood',
+    benefit: '다이얼로그 승인 경로를 영속화하되 capabilities deny 규칙이 항상 우선 적용되어 민감 경로 접근 원천 차단',
+    filePath: 'packages/vein-plugins/src/persisted_opener.blood',
+  },
+  {
+    subsystem: '모바일 바코드 스캐너 · NFC 리더',
+    tauriRust: 'tauri-plugin-barcode-scanner + tauri-plugin-nfc',
+    veinBlood: 'vein-plugins/src/barcode_nfc.blood · NativeBarcodeNfcSys',
+    benefit: 'AVCaptureMetadataOutput / MLKit 바코드 및 CoreNFC / Android NfcAdapter NDEF 태그를 단일 이펙트로 추상화',
+    filePath: 'packages/vein-plugins/src/barcode_nfc.blood',
+  },
+  {
+    subsystem: '선언형 CLI 인자 파서 · Localhost 서버',
+    tauriRust: 'tauri-plugin-cli + tauri-plugin-localhost',
+    veinBlood: 'vein-plugins/src/cli_localhost.blood',
+    benefit: 'vein.conf.json 선언형 서브커맨드/플래그 매칭과 1024 미만 특권 포트를 거부하는 127.0.0.1 루프백 에셋 서버',
+    filePath: 'packages/vein-plugins/src/cli_localhost.blood',
+  },
+  {
+    subsystem: 'FIDO2 WebAuthn 하드웨어 패스키',
+    tauriRust: 'ASAuthorizationController / WebAuthNAuthenticatorMakeCredential',
+    veinBlood: 'vein-plugins/src/webauthn.blood · NativeWebAuthnSys',
+    benefit: 'Secure Enclave · Windows Hello FIDO2 · libfido2 · CredentialManager 하드웨어 패스키 등록·서명을 C ABI로 직결',
+    filePath: 'packages/vein-plugins/src/webauthn.blood',
+  },
+  {
+    subsystem: '배포 인스톨러 · 모바일 생성기 · ACL 스키마',
+    tauriRust: 'tauri-bundler (DMG/NSIS/WiX/latest.json) + cargo tauri ios/android init',
+    veinBlood: 'vein package + vein permissions (latest.json · XcodeGen · Gradle · permissions.toml)',
+    benefit: '정적 자동 업데이트 피드, 모바일 네이티브 프로젝트 및 커스텀 플러그인 ACL TOML/JSON Schema 원클릭 생성',
+    filePath: 'packages/vein-cli/src/main.blood',
   },
 ];
 
@@ -165,20 +280,27 @@ const ARCH_LAYERS: Array<{
   {
     step: '04',
     title: 'Blood Effect Boundary',
-    subtitle: 'needs { std.sys.Fs, NativeWindowSys }',
+    subtitle: 'needs { std.sys.Fs, std.db.Sql, NativeWindowSys }',
     filePath: 'packages/vein-tao/src/lib.blood',
   },
 ];
 
 export function ArchitectureView({
+  fileContents,
   report,
   onOpenFile,
   onTogglePermission,
   onAddFsScope,
   onRemoveFsScope,
+  onRemediateSecurity,
 }: ArchitectureViewProps) {
   const [newScopeKind, setNewScopeKind] = useState<'allow' | 'deny'>('allow');
   const [newScopePattern, setNewScopePattern] = useState('');
+
+  const audit = useMemo(
+    () => auditVeinSecurity(fileContents, report),
+    [fileContents, report],
+  );
 
   const allowScopes = report.capabilityConfig?.scopes?.fs?.allow ?? [];
   const denyScopes = report.capabilityConfig?.scopes?.fs?.deny ?? [];
@@ -196,13 +318,116 @@ export function ArchitectureView({
     <div className="max-w-[1440px] mx-auto px-4 sm:px-6 py-6 space-y-8">
       <div>
         <h1 className="text-2xl font-bold tracking-tight text-slate-900">
-          Tauri v2 ↔ Blood 1:1 아키텍처 및 권한 매트릭스
+          통합 보안 감사기 · ACL 권한 및 1:1 아키텍처 매트릭스
         </h1>
         <p className="mt-1 text-sm text-slate-600">
-          Vein은 Tauri v2의 데스크톱·모바일·네이티브 C 브릿지·Channel IPC·크로스 빌드 계층을{' '}
-          <span className="font-mono text-slate-800">anomalyco/blood</span>의 소유권·이펙트·구조적 동시성 모델로 1:1 구현했습니다.
+          Capabilities, CSP, Isolation(AES-GCM), 사이드카 화이트리스트, SSRF·SQL 스코프 및 Blood FFI 경계를 실시간으로 감사하고 Tauri v2 대응 계층을 검증합니다.
         </p>
       </div>
+
+      {/* Integrated Security Auditor (vein audit) */}
+      <section className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+        <div className="px-5 py-4 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+          <div className="space-y-0.5">
+            <h2 className="text-base font-semibold text-slate-900">
+              통합 보안 감사 리포트 (CSP · Isolation · Capabilities · Sidecar · FFI)
+            </h2>
+            <div className="flex flex-wrap items-center gap-2 text-xs text-slate-600 tabular-nums">
+              <span className="font-semibold text-emerald-800">통과 {audit.passCount}</span>
+              <span aria-hidden="true">·</span>
+              <span className={audit.warnCount > 0 ? 'font-semibold text-amber-800' : ''}>
+                주의 {audit.warnCount}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className={audit.failCount > 0 ? 'font-semibold text-red-800' : ''}>
+                위험 {audit.failCount}
+              </span>
+              <span aria-hidden="true">·</span>
+              <span>총 {audit.findings.length}개 보안 경계 규칙</span>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5 shrink-0">
+            {!audit.allClear ? (
+              <button
+                type="button"
+                onClick={onRemediateSecurity}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-lg transition-colors whitespace-nowrap cursor-pointer"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" aria-hidden="true" />
+                <span>보안 정책 자동 복원</span>
+              </button>
+            ) : (
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+                <CheckCircle2 className="w-4 h-4 text-emerald-700" aria-hidden="true" />
+                <span>모든 보안 경계 검증 완료</span>
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-slate-200 bg-slate-50 font-semibold text-slate-600">
+                <th className="py-2.5 px-4">규칙 ID</th>
+                <th className="py-2.5 px-4">영역</th>
+                <th className="py-2.5 px-4">상태</th>
+                <th className="py-2.5 px-4">검증 항목 및 현재 진단</th>
+                <th className="py-2.5 px-4 text-right">대상 매니페스트</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {audit.findings.map((finding) => (
+                <tr key={finding.id} className="hover:bg-slate-50/70">
+                  <td className="py-3 px-4 font-mono font-semibold text-slate-900 whitespace-nowrap">
+                    {finding.id}
+                  </td>
+                  <td className="py-3 px-4 text-slate-700 whitespace-nowrap">
+                    {finding.category}
+                  </td>
+                  <td className="py-3 px-4 whitespace-nowrap">
+                    {finding.status === 'pass' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-emerald-800">
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-700" aria-hidden="true" />
+                        <span>통과</span>
+                      </span>
+                    ) : finding.status === 'warn' ? (
+                      <span className="inline-flex items-center gap-1 font-semibold text-amber-800">
+                        <AlertTriangle className="w-3.5 h-3.5 text-amber-700" aria-hidden="true" />
+                        <span>주의</span>
+                      </span>
+                    ) : (
+                      <span className="inline-flex items-center gap-1 font-semibold text-red-800">
+                        <XCircle className="w-3.5 h-3.5 text-red-700" aria-hidden="true" />
+                        <span>위험</span>
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-3 px-4">
+                    <div className="font-semibold text-slate-900">{finding.title}</div>
+                    <div className="mt-0.5 text-slate-600">{finding.detail}</div>
+                    {finding.status !== 'pass' && (
+                      <div className="mt-0.5 text-red-800 font-medium">
+                        권장 조치: {finding.recommendation}
+                      </div>
+                    )}
+                  </td>
+                  <td className="py-3 px-4 text-right whitespace-nowrap">
+                    <button
+                      type="button"
+                      onClick={() => onOpenFile(finding.filePath)}
+                      className="font-mono font-semibold text-red-700 hover:text-red-900 hover:underline cursor-pointer"
+                    >
+                      {finding.filePath}
+                    </button>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </section>
 
       {/* 4-Stage Pipeline Flow */}
       <section className="bg-white border border-slate-200 rounded-xl p-5">

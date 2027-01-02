@@ -1,6 +1,6 @@
 [workspace]
 name = "vein"
-version = "0.0.1"
+version = "0.2.0"
 edition = "2026"
 members = [
   "packages/vein-tao",

@@ -1,15 +1,18 @@
 {
   "$schema": "https://vein.blood-lang.org/schema/v2/capability.json",
   "identifier": "default",
-  "description": "데스크톱(macOS/Windows/Linux) 메인 및 보조 윈도우의 기본 실행 권한과 스코프",
+  "description": "데스크톱(macOS/Windows/Linux) 메인·보조 윈도우 및 자식 WebView 실행 권한과 스코프",
   "platforms": ["macOS", "windows", "linux"],
   "windows": ["main", "inspector-*"],
+  "webviews": ["main", "inspector-*", "child-*"],
   "remote": {
-    "urls": ["vein://localhost/*", "http://localhost:5173/*"]
+    "urls": ["https://app.vein.blood-lang.org/*", "https://*.vein.blood-lang.org/*"]
   },
   "permissions": [
     "core:window:allow-set-title",
     "core:window:allow-create",
+    "core:webview:allow-create-webview",
+    "core:resources:allow-close",
     "core:event:allow-emit",
     "core:event:allow-listen",
     "core:tray:allow-action",
@@ -18,6 +21,7 @@
     "fs:allow-write",
     "fs:allow-list",
     "fs:allow-delete",
+    "fs:allow-watch",
     "dialog:allow-open",
     "notification:allow-send",
     "updater:default",
@@ -26,16 +30,52 @@
     "clipboard-manager:allow-read-text",
     "clipboard-manager:allow-write-text",
     "store:default",
-    "http:default"
+    "http:default",
+    "shell:allow-spawn-sidecar",
+    "opener:allow-open-url",
+    "opener:allow-reveal-item-in-dir",
+    "os:default",
+    "process:allow-restart",
+    "sql:default",
+    "sql:allow-execute",
+    "stronghold:default",
+    "log:default",
+    "window-state:default",
+    "autostart:allow-enable",
+    "autostart:allow-disable",
+    "biometric:default",
+    "websocket:default",
+    "upload:default",
+    "geolocation:default",
+    "haptics:default",
+    "positioner:default",
+    "core:protocol:allow-custom-scheme",
+    "core:menu:allow-new",
+    "persisted-scope:default",
+    "opener:allow-open-path",
+    "barcode-scanner:default",
+    "nfc:default",
+    "cli:default",
+    "localhost:default",
+    "webauthn:default"
   ],
   "scopes": {
     "fs": {
-      "allow": ["/notes/*", "/workspace/*", "/store/*"],
-      "deny": ["/etc/*", "/System/*", "/*/.env"]
+      "allow": ["/notes/*", "/workspace/*", "/store/*", "/vault/*", "/logs/*"],
+      "deny": ["/etc/*", "/System/*", "/*/.env*"]
     },
     "http": {
       "allow": ["https://releases.vein.blood-lang.org/*", "https://api.github.com/*"],
       "deny": ["http://169.254.169.254/*"]
+    },
+    "websocket": {
+      "urls": ["wss://echo.vein.blood-lang.org/*", "wss://api.github.com/*"]
+    },
+    "shell": {
+      "sidecars": ["binaries/vein-worker"]
+    },
+    "sql": {
+      "connections": ["sqlite:notes.db"]
     }
   }
 }

@@ -10,6 +10,20 @@ import vein.plugins.updater.{UpdaterPlugin}
 import vein.plugins.deep_link.{DeepLinkPlugin, SingleInstancePlugin}
 import vein.plugins.desktop_ext.{GlobalShortcutPlugin, ClipboardPlugin, NotificationPlugin}
 import vein.plugins.store_http.{StorePlugin, HttpPlugin}
+import vein.plugins.shell_os.{ShellPlugin, OpenerPlugin, OsProcessPlugin}
+import vein.plugins.sql.{SqlPlugin}
+import vein.plugins.stronghold.{StrongholdPlugin}
+import vein.plugins.log_window_state.{LogPlugin, WindowStatePlugin}
+import vein.plugins.autostart_watch.{AutostartPlugin, FsWatchPlugin}
+import vein.plugins.biometric.{BiometricPlugin}
+import vein.plugins.websocket_upload.{WebSocketPlugin, UploadPlugin}
+import vein.plugins.geolocation_haptics.{GeolocationPlugin, HapticsPlugin}
+import vein.plugins.positioner_protocol.{PositionerPlugin, CustomProtocolPlugin}
+import vein.plugins.persisted_opener.{PersistedScopePlugin}
+import vein.plugins.barcode_nfc.{BarcodeScannerPlugin, NfcPlugin}
+import vein.plugins.cli_localhost.{CliPlugin, LocalhostPlugin}
+import vein.plugins.webauthn.{WebAuthnPlugin}
+import vein.resource.{ResourcePlugin}
 
 @derive(Copy, std.Eq, std.Show, std.json.Codec)
 pub struct NoteEntry {
@@ -158,7 +172,7 @@ pub fn get_system_info() -> SystemInfo
     needs { vein.app.AppHandle }
 {
     SystemInfo {
-        runtime: "Vein 0.0.1 (Blood Native Core · Tauri v2 Parity)",
+        runtime: "Vein 0.2.0 (Blood Native Core · Tauri v2 Parity)",
         language: "Blood (anomalyco/blood)",
         webview_engine: vein.app.AppHandle.webview_engine_name(),
         binary_size_kb: 1840,
@@ -173,6 +187,7 @@ pub fn run() -> u8
 {
     try {
         Builder.default()
+            .plugin(ResourcePlugin.init())
             .plugin(FsPlugin.init())
             .plugin(DialogPlugin.init())
             .plugin(UpdaterPlugin.init("dW50cnVzdGVkIGNvbW1lbnQ6", "https://releases.vein.blood-lang.org/latest.json"))
@@ -182,6 +197,29 @@ pub fn run() -> u8
             .plugin(NotificationPlugin.init())
             .plugin(StorePlugin.init("/store/settings.json"))
             .plugin(HttpPlugin.init())
+            .plugin(ShellPlugin.init("aarch64-apple-darwin"))
+            .plugin(OpenerPlugin.init())
+            .plugin(OsProcessPlugin.init())
+            .plugin(SqlPlugin.init("sqlite:notes.db"))
+            .plugin(StrongholdPlugin.init("/vault/stronghold.enc"))
+            .plugin(LogPlugin.init())
+            .plugin(WindowStatePlugin.init())
+            .plugin(AutostartPlugin.init("VeinNotes"))
+            .plugin(FsWatchPlugin.init())
+            .plugin(BiometricPlugin.init())
+            .plugin(WebSocketPlugin.init())
+            .plugin(UploadPlugin.init())
+            .plugin(GeolocationPlugin.init())
+            .plugin(HapticsPlugin.init())
+            .plugin(PositionerPlugin.init())
+            .plugin(CustomProtocolPlugin.init("vein-media"))
+            .plugin(PersistedScopePlugin.init("/store/persisted-scope.json"))
+            .plugin(BarcodeScannerPlugin.init())
+            .plugin(NfcPlugin.init())
+            .plugin(CliPlugin.init())
+            .plugin(LocalhostPlugin.init(14230))
+            .plugin(WebAuthnPlugin.init())
+            .register_uri_scheme_protocol("vein-media")
             .invoke_handler(vein.generate_handler([
                 list_notes,
                 read_note,

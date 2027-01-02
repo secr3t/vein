@@ -1,0 +1,92 @@
+module vein.plugins.log_window_state
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+import vein.event.{EventBus}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct PersistedWindowGeometry {
+    pub label: str,
+    pub x: i32,
+    pub y: i32,
+    pub width: u32,
+    pub height: u32,
+    pub maximized: bool,
+}
+
+pub struct LogPlugin {
+    pub log_path: str,
+}
+
+impl LogPlugin {
+    pub fn init() -> LogPlugin {
+        LogPlugin { log_path: "/logs/vein.log" }
+    }
+}
+
+impl Plugin for LogPlugin {
+    fn name(self) -> str { "vein-plugin-log" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:log|log",
+            required_permission: "log:default",
+            declared_effects: ["std.sys.Fs", "vein.event.EventBus"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ level: str, target: str, message: str }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "level, target, message 필드가 필요합니다." }
+                let line = "[${req.level}] (${req.target}) ${req.message}\n"
+                let prev = std.sys.Fs.read_to_string(self.log_path) ?? ""
+                let fd: std.os.Fd = std.sys.Fs.open(self.log_path, std.sys.OpenHow.Truncate)
+                    ?? fail IpcError.HandlerFailed { code: "LOG_WRITE", message: "로그 파일 열기 실패" }
+                defer std.sys.Fs.close_quiet(move fd)
+                std.sys.Fs.write_all(fd, prev + line)
+                    ?? fail IpcError.HandlerFailed { code: "LOG_WRITE", message: "로그 기록 실패" }
+                vein.event.EventBus.emit("log://log", std.json.encode(req))
+                "true"
+            },
+        })
+    }
+}
+
+pub struct WindowStatePlugin {
+    pub state_path: str,
+}
+
+impl WindowStatePlugin {
+    pub fn init() -> WindowStatePlugin {
+        WindowStatePlugin { state_path: "/store/window-state.json" }
+    }
+}
+
+impl Plugin for WindowStatePlugin {
+    fn name(self) -> str { "vein-plugin-window-state" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:window-state|save_window_state",
+                required_permission: "window-state:default",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(raw) {
+                    let geom = std.json.decode<PersistedWindowGeometry>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "PersistedWindowGeometry 필드가 필요합니다." }
+                    let fd: std.os.Fd = std.sys.Fs.open(self.state_path, std.sys.OpenHow.Truncate)
+                        ?? fail IpcError.HandlerFailed { code: "WINSTATE_WRITE", message: "창 상태 파일 열기 실패" }
+                    defer std.sys.Fs.close_quiet(move fd)
+                    std.sys.Fs.write_all(fd, std.json.encode(geom))
+                        ?? fail IpcError.HandlerFailed { code: "WINSTATE_WRITE", message: "창 상태 저장 실패" }
+                    "true"
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:window-state|restore_state",
+                required_permission: "window-state:default",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(_raw) {
+                    std.sys.Fs.read_to_string(self.state_path)
+                        ?? "{"label":"main","x":120,"y":90,"width":980,"height":640,"maximized":false}"
+                },
+            })
+    }
+}

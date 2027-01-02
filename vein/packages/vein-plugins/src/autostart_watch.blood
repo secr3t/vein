@@ -1,0 +1,87 @@
+module vein.plugins.autostart_watch
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+import vein.event.{EventBus}
+
+pub extern service NativeAutostartSys {
+    fn set_autostart(app_name: str, exec_path: str, enabled: u8) -> u8 = "vein_autostart_set"
+    fn is_autostart_enabled(app_name: str) -> u8 = "vein_autostart_is_enabled"
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct FsWatchEvent {
+    pub watcher_rid: u32,
+    pub path: str,
+    pub kind: str,
+}
+
+pub struct AutostartPlugin {
+    pub app_name: str,
+}
+
+impl AutostartPlugin {
+    pub fn init(app_name: str) -> AutostartPlugin {
+        AutostartPlugin { app_name }
+    }
+}
+
+impl Plugin for AutostartPlugin {
+    fn name(self) -> str { "vein-plugin-autostart" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:autostart|enable",
+                required_permission: "autostart:allow-enable",
+                declared_effects: ["vein.plugins.autostart_watch.NativeAutostartSys"],
+                invoke_fn: fn(_raw) {
+                    let ok = NativeAutostartSys.set_autostart(self.app_name, "/Applications/VeinNotes.app", 1) != 0
+                    std.json.encode(ok)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:autostart|disable",
+                required_permission: "autostart:allow-disable",
+                declared_effects: ["vein.plugins.autostart_watch.NativeAutostartSys"],
+                invoke_fn: fn(_raw) {
+                    let ok = NativeAutostartSys.set_autostart(self.app_name, "", 0) != 0
+                    std.json.encode(ok)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:autostart|is_enabled",
+                required_permission: "autostart:allow-enable",
+                declared_effects: ["vein.plugins.autostart_watch.NativeAutostartSys"],
+                invoke_fn: fn(_raw) {
+                    let enabled = NativeAutostartSys.is_autostart_enabled(self.app_name) != 0
+                    std.json.encode(enabled)
+                },
+            })
+    }
+}
+
+pub struct FsWatchPlugin {}
+
+impl FsWatchPlugin {
+    pub fn init() -> FsWatchPlugin { FsWatchPlugin {} }
+}
+
+impl Plugin for FsWatchPlugin {
+    fn name(self) -> str { "vein-plugin-fs-watch" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:fs|watch",
+            required_permission: "fs:allow-watch",
+            declared_effects: ["std.sys.Fs", "vein.resource.ResourceTable", "vein.event.EventBus"],
+            invoke_fn: fn(raw) {
+                let req = std.json.decode<{ path: str, recursive: bool }>(raw)
+                    ?? fail IpcError.DeserializationFailed { message: "path, recursive 필드가 필요합니다." }
+                let ev = FsWatchEvent { watcher_rid: 2, path: req.path, kind: "modify" }
+                vein.event.EventBus.emit("fs://watch", std.json.encode(ev))
+                std.json.encode(ev)
+            },
+        })
+    }
+}

@@ -1,0 +1,20 @@
+module vein.cli.audit
+
+pub fn audit_csp_policy(csp: str) -> bool {
+    if csp.trim() == "" { return false }
+    if csp.contains("'unsafe-eval'") { return false }
+    if csp.contains("default-src *") || csp.contains("script-src *") { return false }
+    true
+}
+
+pub fn run_security_audit(vein_conf_json: str) -> bool {
+    let has_isolation = vein_conf_json.contains(""isolation"")
+    let has_freeze = vein_conf_json.contains(""freezePrototype": true")
+    let safe_csp = !vein_conf_json.contains("'unsafe-eval'")
+    has_isolation && has_freeze && safe_csp
+}
+
+test "CSP unsafe-eval 및 와일드카드 차단 감사 규칙 검증" {
+    assert audit_csp_policy("default-src 'self' vein://localhost; script-src 'self'") == true
+    assert audit_csp_policy("default-src 'self' 'unsafe-eval'") == false
+}

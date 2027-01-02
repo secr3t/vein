@@ -1,0 +1,91 @@
+module vein.plugins.geolocation_haptics
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+import vein.event.{EventBus}
+
+pub extern service NativeGeoHapticsSys {
+    fn current_position_json() -> str = "vein_geo_current_position"
+    fn trigger_haptics(pattern: str) -> u8 = "vein_haptics_trigger"
+}
+
+@derive(Copy, std.Eq, std.Show, std.json.Codec)
+pub struct GeoCoordinates {
+    pub latitude: f64,
+    pub longitude: f64,
+    pub accuracy: f64,
+}
+
+pub struct GeolocationPlugin {}
+
+impl GeolocationPlugin {
+    pub fn init() -> GeolocationPlugin { GeolocationPlugin {} }
+}
+
+impl Plugin for GeolocationPlugin {
+    fn name(self) -> str { "vein-plugin-geolocation" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:geolocation|check_permissions",
+                required_permission: "geolocation:default",
+                declared_effects: [],
+                invoke_fn: fn(_raw) {
+                    "{"location":"granted","coarseLocation":"granted"}"
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:geolocation|get_current_position",
+                required_permission: "geolocation:default",
+                declared_effects: ["vein.plugins.geolocation_haptics.NativeGeoHapticsSys"],
+                invoke_fn: fn(_raw) {
+                    NativeGeoHapticsSys.current_position_json()
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:geolocation|watch_position",
+                required_permission: "geolocation:default",
+                declared_effects: ["vein.plugins.geolocation_haptics.NativeGeoHapticsSys", "vein.resource.ResourceTable", "vein.event.EventBus"],
+                invoke_fn: fn(_raw) {
+                    let pos = NativeGeoHapticsSys.current_position_json()
+                    vein.event.EventBus.emit("geolocation://position", pos)
+                    "{"watch_rid":2}"
+                },
+            })
+    }
+}
+
+pub struct HapticsPlugin {}
+
+impl HapticsPlugin {
+    pub fn init() -> HapticsPlugin { HapticsPlugin {} }
+}
+
+impl Plugin for HapticsPlugin {
+    fn name(self) -> str { "vein-plugin-haptics" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:haptics|impact_feedback",
+                required_permission: "haptics:default",
+                declared_effects: ["vein.plugins.geolocation_haptics.NativeGeoHapticsSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ style: str }>(raw) ?? { style: "medium" }
+                    let ok = NativeGeoHapticsSys.trigger_haptics(req.style) != 0
+                    std.json.encode(ok)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:haptics|vibrate",
+                required_permission: "haptics:default",
+                declared_effects: ["vein.plugins.geolocation_haptics.NativeGeoHapticsSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ duration_ms: u32 }>(raw) ?? { duration_ms: 40 }
+                    let ok = NativeGeoHapticsSys.trigger_haptics("vibrate:${req.duration_ms}") != 0
+                    std.json.encode(ok)
+                },
+            })
+    }
+}

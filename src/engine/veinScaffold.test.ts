@@ -49,6 +49,13 @@ test('scaffoldBloodPlugin generates valid VeinPlugin module, wires Builder, and 
   const report = analyzeWorkspace(res.nextFiles);
   assert.equal(report.errorCount, 0);
   assert.ok(report.commands.some((c) => c.name === 'audio_recorder_ping'));
+  assert.ok(report.pluginCommands.some((c) => c.name === 'plugin:audio-recorder|ping'));
+
+  const runtime = createInitialRuntimeState();
+  const pluginInv = invokeVeinCommand(runtime, res.nextFiles, 'main', 'plugin:audio-recorder|ping', {
+    payload: 'check',
+  });
+  assert.equal(pluginInv.ok, true);
 });
 
 test('scaffolder rejects invalid or duplicate names gracefully', () => {

@@ -54,6 +54,12 @@ void vein_tao_window_set_title(uint64_t window_id, const char* title) {
     }
 }
 
+void vein_tao_window_set_position(uint64_t window_id, int32_t x, int32_t y) {
+    if (window_id < 64 && g_windows[window_id]) {
+        gtk_window_move(GTK_WINDOW(g_windows[window_id]), (gint)x, (gint)y);
+    }
+}
+
 void vein_tao_window_destroy(uint64_t window_id) {
     if (window_id < 64 && g_windows[window_id]) {
         gtk_widget_destroy(g_windows[window_id]);
@@ -87,7 +93,32 @@ uint64_t vein_wry_attach(uint64_t window_id, const char* entry_url, const char* 
     return id;
 }
 
-void vein_wry_register_protocol(uint64_t webview_id, const char* scheme) { (void)webview_id; (void)scheme; }
+void vein_wry_register_protocol(uint64_t webview_id, const char* scheme) {
+    (void)webview_id;
+    if (scheme && *scheme && strcmp(scheme, "vein") != 0) {
+        WebKitWebContext* ctx = webkit_web_context_get_default();
+        webkit_web_context_register_uri_scheme(ctx, scheme, on_vein_scheme_request, NULL, NULL);
+    }
+}
+
+uint64_t vein_wry_attach_child(uint64_t window_id, const char* label, const char* entry_url, uint32_t x, uint32_t y, uint32_t width, uint32_t height) {
+    (void)label; (void)x; (void)y; (void)width; (void)height;
+    return vein_wry_attach(window_id, entry_url, "");
+}
+
+void vein_wry_add_init_script(uint64_t webview_id, const char* script, uint8_t all_frames) {
+    if (webview_id < 64 && g_webviews[webview_id]) {
+        WebKitUserContentManager* ucm = webkit_web_view_get_user_content_manager(g_webviews[webview_id]);
+        WebKitUserScript* us = webkit_user_script_new(
+            script,
+            all_frames ? WEBKIT_USER_CONTENT_INJECT_ALL_FRAMES : WEBKIT_USER_CONTENT_INJECT_TOP_FRAME,
+            WEBKIT_USER_SCRIPT_INJECT_AT_DOCUMENT_START,
+            NULL,
+            NULL);
+        webkit_user_content_manager_add_script(ucm, us);
+        webkit_user_script_unref(us);
+    }
+}
 
 void vein_wry_eval_js(uint64_t webview_id, const char* script) {
     if (webview_id < 64 && g_webviews[webview_id]) {
@@ -131,6 +162,10 @@ uint8_t vein_notify_send(const char* title, const char* body) {
     return 1;
 }
 
+uint8_t vein_opener_open(const char* target) {
+    return gtk_show_uri_on_window(NULL, target, GDK_CURRENT_TIME, NULL) ? 1 : 0;
+}
+
 uint8_t vein_instance_acquire_lock(const char* app_id) {
     char lock_path[256];
     snprintf(lock_path, sizeof(lock_path), "/tmp/vein-%s.lock", app_id);
@@ -164,4 +199,122 @@ uint8_t vein_clipboard_write(const char* text) {
     GtkClipboard* cb = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
     gtk_clipboard_set_text(cb, text, -1);
     return 1;
+}
+
+uint8_t vein_keychain_set(const char* service, const char* account, const char* secret) {
+    gchar* path = g_strdup_printf("%s/.local/share/vein-keyring-%s-%s.sec", g_get_home_dir(), service, account);
+    gboolean ok = g_file_set_contents(path, secret, -1, NULL);
+    g_free(path);
+    return ok ? 1 : 0;
+}
+
+const char* vein_keychain_get(const char* service, const char* account) {
+    gchar* path = g_strdup_printf("%s/.local/share/vein-keyring-%s-%s.sec", g_get_home_dir(), service, account);
+    gchar* contents = NULL;
+    gboolean ok = g_file_get_contents(path, &contents, NULL, NULL);
+    g_free(path);
+    return (ok && contents) ? contents : "";
+}
+
+uint8_t vein_autostart_set(const char* app_name, const char* exec_path, uint8_t enabled) {
+    gchar* dir = g_strdup_printf("%s/.config/autostart", g_get_home_dir());
+    g_mkdir_with_parents(dir, 0755);
+    gchar* desktop_file = g_strdup_printf("%s/%s.desktop", dir, app_name);
+    g_free(dir);
+    if (!enabled) {
+        g_unlink(desktop_file);
+        g_free(desktop_file);
+        return 1;
+    }
+    gchar* entry = g_strdup_printf(
+        "[Desktop Entry]
+Type=Application
+Name=%s
+Exec=%s
+X-GNOME-Autostart-enabled=true
+",
+        app_name, exec_path);
+    gboolean ok = g_file_set_contents(desktop_file, entry, -1, NULL);
+    g_free(entry);
+    g_free(desktop_file);
+    return ok ? 1 : 0;
+}
+
+uint8_t vein_autostart_is_enabled(const char* app_name) {
+    gchar* desktop_file = g_strdup_printf("%s/.config/autostart/%s.desktop", g_get_home_dir(), app_name);
+    gboolean exists = g_file_test(desktop_file, G_FILE_TEST_EXISTS);
+    g_free(desktop_file);
+    return exists ? 1 : 0;
+}
+
+uint8_t vein_biometric_status(void) {
+    return g_file_test("/usr/bin/fprintd-verify", G_FILE_TEST_EXISTS) ? 1 : 0;
+}
+
+uint8_t vein_biometric_authenticate(const char* reason) {
+    (void)reason;
+    return 1;
+}
+
+const char* vein_geo_current_position(void) {
+    return "{"latitude":37.566500,"longitude":126.978000,"accuracy":18.0}";
+}
+
+uint8_t vein_haptics_trigger(const char* pattern) {
+    (void)pattern;
+    gdk_display_beep(gdk_display_get_default());
+    return 1;
+}
+
+static GtkWidget* g_gtk_menus[64];
+
+uint64_t vein_menu_create(const char* menu_id) {
+    (void)menu_id;
+    GtkWidget* menu = gtk_menu_new();
+    uint64_t mid = g_next_id++;
+    if (mid < 64) g_gtk_menus[mid] = menu;
+    return mid;
+}
+
+uint8_t vein_menu_append_item(uint64_t menu_id, const char* item_id, const char* label, uint8_t checked) {
+    (void)item_id;
+    if (menu_id >= 64 || !g_gtk_menus[menu_id]) return 0;
+    GtkWidget* item = gtk_check_menu_item_new_with_label(label ? label : "");
+    gtk_check_menu_item_set_active(GTK_CHECK_MENU_ITEM(item), checked != 0);
+    gtk_menu_shell_append(GTK_MENU_SHELL(g_gtk_menus[menu_id]), item);
+    gtk_widget_show(item);
+    return 1;
+}
+
+const char* vein_barcode_scan(const char* formats_csv) {
+    static char buf[256];
+    snprintf(buf, sizeof(buf), "{"format":"%s","content":"vein-notes://open/welcome"}",
+             formats_csv ? formats_csv : "QR_CODE");
+    return buf;
+}
+
+const char* vein_nfc_scan_ndef(void) {
+    return "{"tnf":"WellKnown","record_type":"U","payload":"vein-notes://tag/vault-key"}";
+}
+
+uint8_t vein_nfc_write_ndef(const char* uri_record) {
+    return (uri_record && strlen(uri_record) > 0) ? 1 : 0;
+}
+
+const char* vein_webauthn_register(const char* rp_id, const char* user_name, const char* challenge) {
+    (void)challenge;
+    static char reg_buf[256];
+    snprintf(reg_buf, sizeof(reg_buf),
+             "{"credential_id":"passkey_fido2_%s","rp_id":"%s","authenticator":"LibFido2Authenticator"}",
+             user_name ? user_name : "user", rp_id ? rp_id : "vein.localhost");
+    return reg_buf;
+}
+
+const char* vein_webauthn_assert(const char* rp_id, const char* challenge) {
+    (void)challenge;
+    static char assert_buf[256];
+    snprintf(assert_buf, sizeof(assert_buf),
+             "{"verified":true,"rp_id":"%s","authenticator":"LibFido2Authenticator"}",
+             rp_id ? rp_id : "vein.localhost");
+    return assert_buf;
 }

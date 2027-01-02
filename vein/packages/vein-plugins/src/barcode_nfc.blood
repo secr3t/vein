@@ -1,0 +1,102 @@
+module vein.plugins.barcode_nfc
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+pub extern service NativeBarcodeNfcSys {
+    fn scan_barcode(formats_csv: str) -> str = "vein_barcode_scan"
+    fn scan_nfc_ndef() -> str = "vein_nfc_scan_ndef"
+    fn write_nfc_ndef(uri_record: str) -> u8 = "vein_nfc_write_ndef"
+}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct BarcodeScanResult {
+    pub format: str,
+    pub content: str,
+    pub windowed: bool,
+}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct NfcNdefRecord {
+    pub tnf: str,
+    pub record_type: str,
+    pub payload: str,
+}
+
+pub struct BarcodeScannerPlugin {}
+
+impl BarcodeScannerPlugin {
+    pub fn init() -> BarcodeScannerPlugin { BarcodeScannerPlugin {} }
+}
+
+impl Plugin for BarcodeScannerPlugin {
+    fn name(self) -> str { "vein-plugin-barcode-scanner" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:barcode-scanner|check_permissions",
+                required_permission: "barcode-scanner:default",
+                declared_effects: [],
+                invoke_fn: fn(_raw) {
+                    std.json.encode({ camera: "granted" })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:barcode-scanner|scan",
+                required_permission: "barcode-scanner:default",
+                declared_effects: ["vein.plugins.barcode_nfc.NativeBarcodeNfcSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ formats: [str], windowed: bool }>(raw)
+                        ?? { formats: ["QR_CODE"], windowed: true }
+                    let raw_scan = NativeBarcodeNfcSys.scan_barcode(req.formats.join(","))
+                    raw_scan
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:barcode-scanner|cancel",
+                required_permission: "barcode-scanner:default",
+                declared_effects: [],
+                invoke_fn: fn(_raw) { std.json.encode({ cancelled: true }) },
+            })
+    }
+}
+
+pub struct NfcPlugin {}
+
+impl NfcPlugin {
+    pub fn init() -> NfcPlugin { NfcPlugin {} }
+}
+
+impl Plugin for NfcPlugin {
+    fn name(self) -> str { "vein-plugin-nfc" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:nfc|is_available",
+                required_permission: "nfc:default",
+                declared_effects: [],
+                invoke_fn: fn(_raw) { std.json.encode({ available: true }) },
+            })
+            .register(CommandMeta {
+                name: "plugin:nfc|scan_ndef",
+                required_permission: "nfc:default",
+                declared_effects: ["vein.plugins.barcode_nfc.NativeBarcodeNfcSys"],
+                invoke_fn: fn(_raw) {
+                    NativeBarcodeNfcSys.scan_nfc_ndef()
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:nfc|write_ndef",
+                required_permission: "nfc:default",
+                declared_effects: ["vein.plugins.barcode_nfc.NativeBarcodeNfcSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ uri: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "기록할 NDEF uri 필드가 필요합니다." }
+                    let ok = NativeBarcodeNfcSys.write_nfc_ndef(req.uri) != 0
+                    std.json.encode({ written: ok, uri: req.uri })
+                },
+            })
+    }
+}

@@ -20,17 +20,29 @@ impl Plugin for GlobalShortcutPlugin {
     fn name(self) -> str { "vein-plugin-global-shortcut" }
 
     fn register_commands(self, router: IpcRouter) -> IpcRouter {
-        router.register(CommandMeta {
-            name: "plugin:global-shortcut|register",
-            required_permission: "global-shortcut:allow-register",
-            declared_effects: ["vein.plugins.desktop_ext.NativeDesktopExtSys"],
-            invoke_fn: fn(raw) {
-                let req = std.json.decode<{ accelerator: str }>(raw)
-                    ?? fail IpcError.DeserializationFailed { message: "accelerator 문자열이 필요합니다." }
-                let ok = NativeDesktopExtSys.register_shortcut(req.accelerator) != 0
-                std.json.encode(ok)
-            },
-        })
+        router
+            .register(CommandMeta {
+                name: "plugin:global-shortcut|register",
+                required_permission: "global-shortcut:allow-register",
+                declared_effects: ["vein.plugins.desktop_ext.NativeDesktopExtSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ accelerator: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "accelerator 문자열이 필요합니다." }
+                    let ok = NativeDesktopExtSys.register_shortcut(req.accelerator) != 0
+                    std.json.encode(ok)
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:global-shortcut|unregister",
+                required_permission: "global-shortcut:allow-register",
+                declared_effects: ["vein.plugins.desktop_ext.NativeDesktopExtSys"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ accelerator: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "accelerator 문자열이 필요합니다." }
+                    let ok = NativeDesktopExtSys.unregister_shortcut(req.accelerator) != 0
+                    std.json.encode(ok)
+                },
+            })
     }
 }
 

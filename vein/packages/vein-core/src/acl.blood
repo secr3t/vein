@@ -3,7 +3,7 @@ module vein.acl
 import vein.ipc.{IpcError}
 
 @derive(std.Eq, std.Show, std.json.Codec)
-pub struct FsScope {
+pub struct ScopeRules {
     pub allow: [str],
     pub deny: [str],
 }
@@ -13,49 +13,107 @@ pub struct Capability {
     pub identifier: str,
     pub platforms: [str],
     pub windows: [str],
+    pub webviews: [str],
+    pub remote_urls: [str],
     pub permissions: [str],
-    pub fs_scope: FsScope,
+    pub fs_scope: ScopeRules,
+    pub http_scope: ScopeRules,
+    pub allowed_sidecars: [str],
 }
 
 pub service AclPolicy {
-    fn verify(window_label: str, permission: str, payload_json: str) -> () fails { IpcError }
+    fn verify(
+        window_label: str,
+        webview_label: str,
+        origin_url: str,
+        permission: str,
+        payload_json: str,
+    ) -> () fails { IpcError }
 }
 
-pub fn glob_matches(pattern: str, value: str) -> bool {
-    if pattern.ends_with("*") {
-        let prefix = pattern.trim_suffix("*")
-        value.starts_with(prefix)
-    } else {
-        pattern == value
+// 경로 트래버설(/notes/../etc/passwd -> /etc/passwd) 우회를 원천 차단하는 정규화기
+pub fn normalize_path(raw: str) -> str {
+    if raw.contains("://") { return raw }
+    let mut stack: [str] = []
+    for seg in raw.split("/") {
+        if seg == "" || seg == "." { continue }
+        if seg == ".." {
+            let _ = stack.pop()
+        } else {
+            stack.push(seg)
+        }
     }
+    "/" + stack.join("/")
+}
+
+// Tauri v2 호환 와일드카드 매처 (중간 '*' 및 접두/접미 '*' 패턴 지원, 예: /*/.env*)
+pub fn glob_matches(pattern: str, value: str) -> bool {
+    if pattern == "*" || pattern == "**" { return true }
+    let parts = pattern.split("*")
+    if parts.len() == 1 { return pattern == value }
+
+    let mut cursor = 0
+    for (idx, part) in parts.enumerate() {
+        if part == "" { continue }
+        if idx == 0 && !pattern.starts_with("*") {
+            if !value.starts_with(part) { return false }
+            cursor = part.len()
+        } else {
+            let found = value.slice_from(cursor).find(part)
+            match found {
+                .Some(offset) => cursor = cursor + offset + part.len(),
+                .None => return false,
+            }
+        }
+    }
+    let last = parts.last() ?? ""
+    if last != "" && !pattern.ends_with("*") {
+        return value.ends_with(last)
+    }
+    true
 }
 
 pub fn check_capability(
     caps: [Capability],
     platform: str,
     window_label: str,
+    webview_label: str,
+    origin_url: str,
     permission: str,
-    target_path: str,
+    target_value: str,
 ) -> () fails { IpcError } {
+    let normalized = normalize_path(target_value)
     let mut granted = false
+
     for cap in caps {
         let plat_ok = cap.platforms.len() == 0 || cap.platforms.contains(platform)
         if !plat_ok { continue }
 
         let win_ok = cap.windows.any(fn(w) { glob_matches(w, window_label) })
-        if !win_ok { continue }
+        let wv_ok = cap.webviews.len() == 0 || cap.webviews.any(fn(wv) { glob_matches(wv, webview_label) })
+        if !win_ok || !wv_ok { continue }
+
+        let origin_ok = cap.remote_urls.len() == 0
+            || origin_url == ""
+            || cap.remote_urls.any(fn(u) { glob_matches(u, origin_url) })
+        if !origin_ok { continue }
 
         if cap.permissions.contains(permission) {
             granted = true
-            if permission.starts_with("fs:") && target_path != "" {
+            if permission.starts_with("fs:") && normalized != "/" {
                 for denied in cap.fs_scope.deny {
-                    if glob_matches(denied, target_path) {
-                        fail IpcError.ScopeViolation { path: target_path, rule: denied }
+                    if glob_matches(denied, normalized) {
+                        fail IpcError.ScopeViolation { path: normalized, rule: denied }
                     }
                 }
-                let allowed = cap.fs_scope.allow.any(fn(a) { glob_matches(a, target_path) })
+                let allowed = cap.fs_scope.allow.any(fn(a) { glob_matches(a, normalized) })
                 if !allowed {
-                    fail IpcError.ScopeViolation { path: target_path, rule: "not-in-allow-list" }
+                    fail IpcError.ScopeViolation { path: normalized, rule: "not-in-allow-list" }
+                }
+            }
+            if permission == "shell:allow-spawn-sidecar" && target_value != "" {
+                if !cap.allowed_sidecars.contains(target_value) {
+                    fail IpcError.ScopeViolation { path: target_value, rule: "sidecar-not-allowlisted" }
                 }
             }
         }
@@ -70,23 +128,27 @@ pub fn check_capability(
     }
 }
 
-test "deny 스코프가 allow 스코프보다 항상 우선함" {
+test "경로 트래버설(..) 및 중간 와일드카드(/*/.env*) deny 스코프 우선 차단" {
     let cap = Capability {
         identifier: "default",
         platforms: ["macOS", "windows", "linux"],
         windows: ["main"],
+        webviews: ["main"],
+        remote_urls: ["vein://localhost/*"],
         permissions: ["fs:allow-read"],
-        fs_scope: FsScope {
+        fs_scope: ScopeRules {
             allow: ["/notes/*"],
-            deny: ["/notes/.env*"],
+            deny: ["/etc/*", "/*/.env*"],
         },
+        http_scope: ScopeRules { allow: [], deny: [] },
+        allowed_sidecars: [],
     }
-    let blocked = try {
-        check_capability([cap], "macOS", "main", "fs:allow-read", "/notes/.env.local")?
+    let blocked_traversal = try {
+        check_capability([cap], "macOS", "main", "main", "vein://localhost/index.html", "fs:allow-read", "/notes/../etc/passwd")?
         false
     } catch {
         .ScopeViolation { .. } => true,
         _ => false,
     }
-    assert blocked == true
+    assert blocked_traversal == true
 }

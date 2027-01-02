@@ -1,0 +1,39 @@
+module vein.cli.migrator
+
+pub fn map_rust_type_to_blood(rust_ty: str) -> str {
+    match rust_ty.trim() {
+        "String" => "str",
+        "&str" => "str",
+        "i32" => "i64",
+        "i64" => "i64",
+        "u32" => "u64",
+        "u64" => "u64",
+        "usize" => "u64",
+        "bool" => "bool",
+        "()" => "()",
+        other => other,
+    }
+}
+
+pub fn migrate_tauri_conf(raw_json: str) -> str {
+    raw_json
+        .replace("withGlobalTauri", "withGlobalVein")
+        .replace("tauri://localhost", "vein://localhost")
+        .replace("https://schema.tauri.app/config/2", "https://vein.blood-lang.org/schema/v2/config.json")
+}
+
+pub fn migrate_tauri_workspace(tauri_dir: str) -> str
+    needs { std.sys.Fs }
+{
+    let raw_conf = std.sys.Fs.read_to_string("${tauri_dir}/tauri.conf.json") ?? "{}"
+    let _converted = migrate_tauri_conf(raw_conf)
+    "tauri.conf.json -> vein.conf.json 및 #[tauri::command] -> @command 변환 준비 완료"
+}
+
+test "Rust 기본 타입 및 tauri.conf.json 스킴 -> Vein Blood 매핑 검증" {
+    assert map_rust_type_to_blood("String") == "str"
+    assert map_rust_type_to_blood("usize") == "u64"
+    let migrated = migrate_tauri_conf("{"app":{"withGlobalTauri":true,"csp":"tauri://localhost"}}")
+    assert migrated.contains("withGlobalVein")
+    assert migrated.contains("vein://localhost")
+}

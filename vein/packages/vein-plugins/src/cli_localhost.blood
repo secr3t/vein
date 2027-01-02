@@ -1,0 +1,95 @@
+module vein.plugins.cli_localhost
+
+import vein.app.{Plugin}
+import vein.ipc.{IpcRouter, CommandMeta, IpcError}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct CliArgMatch {
+    pub value: str,
+    pub occurrences: u32,
+}
+
+@derive(std.Eq, std.Show, std.json.Codec)
+pub struct LocalhostServerHandle {
+    pub rid: u32,
+    pub port: u16,
+    pub origin: str,
+}
+
+pub struct CliPlugin {}
+
+impl CliPlugin {
+    pub fn init() -> CliPlugin { CliPlugin {} }
+}
+
+impl Plugin for CliPlugin {
+    fn name(self) -> str { "vein-plugin-cli" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router.register(CommandMeta {
+            name: "plugin:cli|get_matches",
+            required_permission: "cli:default",
+            declared_effects: ["std.sys.Fs"],
+            invoke_fn: fn(raw) {
+                let _argv = raw
+                let conf = std.sys.Fs.read_to_string("vein.conf.json") ?? "{}"
+                std.json.encode({ matched: true, config_loaded: conf != "{}" })
+            },
+        })
+    }
+}
+
+pub struct LocalhostPlugin {
+    pub default_port: u16,
+}
+
+impl LocalhostPlugin {
+    pub fn init(default_port: u16) -> LocalhostPlugin {
+        LocalhostPlugin { default_port }
+    }
+}
+
+impl Plugin for LocalhostPlugin {
+    fn name(self) -> str { "vein-plugin-localhost" }
+
+    fn register_commands(self, router: IpcRouter) -> IpcRouter {
+        router
+            .register(CommandMeta {
+                name: "plugin:localhost|start",
+                required_permission: "localhost:default",
+                declared_effects: ["vein.resource.ResourceTable", "std.sys.Fs"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ port: u16 }>(raw) ?? { port: self.default_port }
+                    if req.port < 1024 {
+                        fail IpcError.ScopeViolation { path: "127.0.0.1:${req.port}", rule: "privileged-port-denied" }
+                    }
+                    std.json.encode(LocalhostServerHandle {
+                        rid: 10,
+                        port: req.port,
+                        origin: "http://127.0.0.1:${req.port}",
+                    })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:localhost|fetch",
+                required_permission: "localhost:default",
+                declared_effects: ["std.sys.Fs"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ rid: u32, path: str }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "rid, path 필드가 필요합니다." }
+                    let body = std.sys.Fs.read_to_string(req.path) ?? ""
+                    std.json.encode({ status: if body != "" { 200 } else { 404 }, body })
+                },
+            })
+            .register(CommandMeta {
+                name: "plugin:localhost|stop",
+                required_permission: "localhost:default",
+                declared_effects: ["vein.resource.ResourceTable"],
+                invoke_fn: fn(raw) {
+                    let req = std.json.decode<{ rid: u32 }>(raw)
+                        ?? fail IpcError.DeserializationFailed { message: "중지할 서버 rid가 필요합니다." }
+                    std.json.encode({ stopped: true, rid: req.rid })
+                },
+            })
+    }
+}

@@ -11,10 +11,13 @@ if(APPLE)
     "-framework Cocoa"
     "-framework WebKit"
     "-framework UserNotifications"
+    "-framework Security"
+    "-framework LocalAuthentication"
+    "-framework CoreLocation"
   )
 elseif(WIN32)
   add_library(vein_native STATIC windows/vein_windows.cpp)
-  target_link_libraries(vein_native PRIVATE user32 shell32 ole32 uuid)
+  target_link_libraries(vein_native PRIVATE user32 shell32 ole32 uuid advapi32)
   if(DEFINED WEBVIEW2_SDK_DIR)
     target_include_directories(vein_native PRIVATE "${WEBVIEW2_SDK_DIR}/build/native/include")
     target_link_libraries(vein_native PRIVATE "${WEBVIEW2_SDK_DIR}/build/native/x64/WebView2LoaderStatic.lib")
