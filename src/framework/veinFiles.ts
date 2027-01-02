@@ -14,6 +14,23 @@ export interface FrameworkFile {
 
 const CORE_VEIN_FILES: FrameworkFile[] = [
   {
+    path: '.gitattributes',
+    packageGroup: 'Workspace',
+    language: 'toml',
+    description: 'GitHub Linguist 언어 통계·문법 하이라이팅 매핑 및 Blood 컴파일러 LF 개행 강제 설정',
+    tauriEquivalent: '.gitattributes',
+    content: `# Blood compiler bootstrap & cross-platform LF line-ending enforcement (anomalyco/blood)
+* text=auto eol=lf
+*.blood text eol=lf
+
+# Enable GitHub syntax highlighting and language statistics for Blood source files
+*.blood linguist-detectable=true linguist-language=Rust
+
+# Auto-generated TypeScript IPC bindings
+*.gen.ts linguist-generated=true
+`,
+  },
+  {
     path: 'blood.toml',
     packageGroup: 'Workspace',
     language: 'toml',

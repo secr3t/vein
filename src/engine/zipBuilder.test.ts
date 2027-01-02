@@ -87,3 +87,13 @@ test('readZipArchive round-trips Store (method=0) and Deflate (method=8) ZIP arc
   const deflateExtracted = await readZipArchive(deflateZip);
   assert.equal(deflateExtracted['README.md'], new TextDecoder().decode(rawPayload));
 });
+
+test('VEIN_FRAMEWORK_FILES includes .gitattributes with Blood LF and GitHub Linguist rules', async () => {
+  const { VEIN_FRAMEWORK_FILES } = await import('../framework/veinFiles');
+  const gitattributes = VEIN_FRAMEWORK_FILES.find((f) => f.path === '.gitattributes');
+  assert.ok(gitattributes, '.gitattributes should exist in VEIN_FRAMEWORK_FILES');
+  assert.ok(gitattributes.content.includes('*.blood text eol=lf'));
+  assert.ok(gitattributes.content.includes('*.blood linguist-detectable=true linguist-language=Rust'));
+  assert.ok(gitattributes.content.includes('*.gen.ts linguist-generated=true'));
+});
+

@@ -1,0 +1,9 @@
+# Blood compiler bootstrap & cross-platform LF line-ending enforcement (anomalyco/blood)
+* text=auto eol=lf
+*.blood text eol=lf
+
+# Enable GitHub syntax highlighting and language statistics for Blood source files
+*.blood linguist-detectable=true linguist-language=Rust
+
+# Auto-generated TypeScript IPC bindings
+*.gen.ts linguist-generated=true

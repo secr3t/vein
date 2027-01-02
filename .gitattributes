@@ -1,0 +1,21 @@
+# Blood compiler bootstrap & cross-platform LF line-ending enforcement (anomalyco/blood)
+* text=auto eol=lf
+*.blood text eol=lf
+
+# Blood (.blood) is not yet registered in GitHub Linguist's upstream languages.yml.
+# Alias *.blood to Rust grammar so GitHub syntax-highlights Blood modules and counts
+# the Vein framework packages in the repository language breakdown.
+*.blood linguist-detectable=true linguist-language=Rust
+
+# Auto-generated TypeScript IPC bindings
+*.gen.ts linguist-generated=true
+
+# Exclude the interactive Web Workbench preview shell from GitHub language statistics
+# so repository stats reflect the native Vein framework under vein/.
+src/* linguist-vendored=true
+src/** linguist-vendored=true
+index.html linguist-vendored=true
+vite.config.ts linguist-vendored=true
+tsconfig.json linguist-vendored=true
+package.json linguist-vendored=true
+bun.lock linguist-vendored=true
