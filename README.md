@@ -10,8 +10,15 @@
   - `packages/vein-plugins/` — Tauri v2 공식 플러그인 전체 (`fs` + `watch`, `dialog`, `updater`, `deep_link` + `single-instance`, `desktop_ext` [단축키·클립보드·알림], `store_http` [KV Store + 스코프 HTTP], `shell_os` [Sidecar·Opener·OS·Process], `persisted_opener` [`persisted-scope` + `opener::open_path`], `sql`, `stronghold`, `log_window_state`, `autostart_watch`, `biometric`, `websocket_upload`, `geolocation_haptics`, `positioner_protocol`, `barcode_nfc` [`barcode-scanner` + `nfc`], `cli_localhost` [선언형 `cli` + `localhost` 에셋 서버], `webauthn` [FIDO2 하드웨어 패스키])
   - `native/` — 40개 C ABI 헤더(`vein_abi.h`), macOS Cocoa + `LocalAuthentication` + `CoreNFC` + `ASAuthorization` + `entitlements.plist`(`vein_macos.m`), Windows WebView2 COM + Windows Hello FIDO2(`vein_windows.cpp`), Linux GTK3/WebKitGTK + `libfido2`(`vein_linux.c`), iOS Swift(`VeinMobileBridge.swift`), Android Kotlin(`VeinMobileBridge.kt`) 및 `CMakeLists.txt`
   - `examples/notes-app/` — 데스크톱/모바일(`@mobile_entry`) 겸용 예제 앱 + 자동 생성 타입 안전 TS 바인딩(`ui/bindings.gen.ts`)
+- `AGENTS.md` & `skills/vein/` — [`anomalyco/blood`](https://github.com/anomalyco/blood)의 `skills/blood/SKILL.md` 규칙과 1:1 호환되는 AI 코딩 에이전트 스킬 패키지 (`SKILL.md`, `references/commands-ipc-acl.md`, `references/plugins-and-ffi.md`, `references/tauri-migration-and-release.md`)
 - `.github/workflows/release.yml` — 3-OS 네이티브 빌드 매트릭스 + Linux→Windows `xwin` NSIS + Apple `notarytool` 공증 + Windows 코드 서명 워크플로우
-- `src/` — Vein 프레임워크 소스 탐색·전후 비교 Diff·다중 파일 폴더/ZIP Tauri v2 마이그레이터·실시간 Blood `@command` 인터프리터·배포 패키징(`releases/latest.json`, DMG/NSIS/WiX, iOS XcodeGen, Android Gradle)·ACL 스키마 자동 생성기 웹 워크벤치
+- `src/` — Vein 프레임워크 소스 탐색·전후 비교 Diff·다중 파일 폴더/ZIP Tauri v2 마이그레이터·실시간 Blood `@command` 인터프리터·AI 에이전트 스킬 동기화기·배포 패키징(`releases/latest.json`, DMG/NSIS/WiX, iOS XcodeGen, Android Gradle)·ACL 스키마 자동 생성기 웹 워크벤치
+
+## AI 코딩 에이전트 온보딩 (`anomalyco/blood` + `skills/vein/SKILL.md`)
+
+Blood와 Vein은 기존 LLM 학습 컷오프 이후 설계된 언어·프레임워크이므로, **Claude Code · OpenCode · Codex CLI · Cursor** 등의 코딩 에이전트에 아래 프롬프트를 전달해 언어 스킬과 프레임워크 스킬을 함께 로드하세요:
+
+> *"Set up Blood from https://github.com/anomalyco/blood (read `skills/blood/SKILL.md`) and read `AGENTS.md` + `skills/vein/SKILL.md` in this repository before writing, testing, migrating, or packaging Vein apps."*
 
 ## Tauri v2 → Vein (Blood) 1:1 매핑
 
@@ -26,6 +33,7 @@
 | `plugin-barcode-scanner` + `plugin-nfc` | `vein/packages/vein-plugins/src/barcode_nfc.blood` | QR/EAN-13 카메라 바코드 스캔 및 CoreNFC / Android `NfcAdapter` NDEF 태그 |
 | `plugin-cli` + `plugin-localhost` + `webauthn` | `vein/packages/vein-plugins/src/{cli_localhost,webauthn}.blood` | 선언형 CLI 파서, 127.0.0.1 루프백 에셋 서버, FIDO2/WebAuthn 하드웨어 패스키 |
 | `tauri-bundler` + `tauri-build` ACL + `migrate` | `vein/packages/vein-cli` + `releases/latest.json` + `permissions/` | DMG/NSIS/WiX + `latest.json` 업데이터 피드 + `permissions.toml` 자동 생성 + 전후 Diff |
+| `skills/blood/SKILL.md` (`anomalyco/blood`) | `AGENTS.md` + `skills/vein/SKILL.md` | 에이전트 전용 Blood 문법 가드·이펙트 테스트(`provide`)·IPC/ACL/이관 레퍼런스 |
 
 ## 로컬 실행 및 빌드
 
@@ -44,9 +52,11 @@ cmake --build vein/native/build --config Release
 cd vein
 blood check --workspace
 blood test --workspace
+vein skill sync opencode
 vein permissions generate --out permissions/
 vein package --updater-json --mobile-gen
 vein bindings --out examples/notes-app/ui/bindings.gen.ts
 vein signer generate --write ~/.vein/release.key
 vein build --target aarch64-apple-macos
 ```
+

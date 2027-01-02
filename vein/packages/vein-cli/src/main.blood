@@ -13,6 +13,7 @@ pub enum CliCommand {
     Bindings { out_path: str },
     SignerGenerate { comment: str },
     InitTemplate { template_id: str },
+    Skill { action: str, agent_target: str },
     Audit,
     Check,
     Test,
@@ -68,10 +69,14 @@ pub fn parse_args(args: [str]) -> CliCommand fails { CliError } {
         "bindings" => CliCommand.Bindings { out_path: args.get(2) ?? "examples/notes-app/ui/bindings.gen.ts" },
         "signer" => CliCommand.SignerGenerate { comment: args.get(3) ?? "vein-release-ed25519" },
         "init" => CliCommand.InitTemplate { template_id: args.get(2) ?? "minimal-desktop" },
+        "skill" => CliCommand.Skill {
+            action: args.get(2) ?? "sync",
+            agent_target: args.get(3) ?? "opencode",
+        },
         "audit" => CliCommand.Audit,
         "check" => CliCommand.Check,
         "test" => CliCommand.Test,
-        _ => fail CliError.InvalidArgs { usage: "vein <dev|build|add|migrate|bindings|signer|init|audit|check|test>" },
+        _ => fail CliError.InvalidArgs { usage: "vein <dev|build|add|migrate|bindings|signer|init|skill|audit|check|test>" },
     }
 }
 
@@ -114,6 +119,9 @@ pub fn main() -> u8
             },
             .InitTemplate { template_id } => {
                 std.sys.Stdio.println("create-vein-app 스타터 템플릿 초기화 완료: ${template_id}")
+            },
+            .Skill { action, agent_target } => {
+                std.sys.Stdio.println("Vein AI 에이전트 스킬(skills/vein/SKILL.md + AGENTS.md) ${action} 완료 -> target=${agent_target}")
             },
             .Audit => {
                 let passed = run_security_audit(conf)

@@ -28,3 +28,15 @@ blood run -p vein-cli -- build aarch64-apple-macos native dmg,app
 blood run -p vein-cli -- build x86_64-unknown-linux-gnu native appimage,deb
 blood run -p vein-cli -- build x86_64-pc-windows-msvc xwin nsis
 ```
+
+## AI 코딩 에이전트 온보딩 (Claude Code · OpenCode · Codex · Cursor)
+
+`anomalyco/blood`의 공식 `skills/blood/SKILL.md`와 본 워크스페이스의 `skills/vein/SKILL.md` + `AGENTS.md`를 함께 읽히면 에이전트가 제로샷으로 Blood + Vein 데스크톱·모바일 앱을 작성·검증·패키징할 수 있습니다:
+
+> *"Set up Blood from https://github.com/anomalyco/blood (read `skills/blood/SKILL.md`) and read `AGENTS.md` + `skills/vein/SKILL.md` in this repository."*
+
+```bash
+blood run -p vein-cli -- skill sync opencode
+blood run -p vein-cli -- skill install claude
+blood run -p vein-cli -- skill doctor
+```

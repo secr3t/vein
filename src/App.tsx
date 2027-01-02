@@ -30,7 +30,7 @@ function inferExtraFileLanguage(path: string): FileLanguage {
   if (path.endsWith('.yml') || path.endsWith('.yaml')) return 'yaml';
   if (path.endsWith('.kt') || path.endsWith('.kts')) return 'kotlin';
   if (path.endsWith('.swift')) return 'swift';
-  if (path.endsWith('.md')) return 'markdown';
+  if (path.endsWith('.md') || path.endsWith('.mdc')) return 'markdown';
   if (
     path.endsWith('.nsi') ||
     path.endsWith('.wxs') ||
@@ -51,6 +51,19 @@ function describeExtraFile(path: string): {
   description: string;
   tauriEquivalent: string;
 } {
+  if (
+    path === 'CLAUDE.md' ||
+    path.startsWith('.claude/') ||
+    path.startsWith('.codex/') ||
+    path.startsWith('.cursor/') ||
+    path.startsWith('skills/')
+  ) {
+    return {
+      packageGroup: 'Agent Skills',
+      description: 'vein skill sync로 생성·동기화된 코딩 에이전트 전용 Blood + Vein 스킬 파일',
+      tauriEquivalent: 'skills/blood/SKILL.md (anomalyco/blood)',
+    };
+  }
   if (path.startsWith('packages/vein-plugins/')) {
     return {
       packageGroup: 'packages/vein-plugins',

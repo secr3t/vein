@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  BookOpen,
   CheckCircle2,
+  Copy,
   Download,
   FileCode2,
   KeyRound,
@@ -16,6 +18,13 @@ import {
   applyAclSchemasToWorkspace,
   generateAclPermissionSchemas,
 } from '../engine/aclSchemaGenerator';
+import {
+  AGENT_SKILL_TARGETS,
+  AgentSkillTarget,
+  applyAgentSkillToWorkspace,
+  auditAgentSkillReadiness,
+  generateAgentSkillBundle,
+} from '../engine/agentSkillGenerator';
 import { AnalysisReport } from '../engine/bloodAnalyzer';
 import {
   applyReleaseArtifactsToWorkspace,
@@ -58,7 +67,7 @@ interface CliTestViewProps {
   onOpenWorkspaceFile: (path: string) => void;
 }
 
-type ToolPanelMode = 'bundle' | 'packaging' | 'signing' | 'templates';
+type ToolPanelMode = 'bundle' | 'packaging' | 'signing' | 'templates' | 'skill';
 
 const TARGETS = [
   { id: 'aarch64-apple-macos', label: 'macOS (Apple Silicon)', sub: 'native · .app / .dmg' },
@@ -133,9 +142,29 @@ export function CliTestView({
   const [starterIdentifier, setStarterIdentifier] = useState<string>('dev.blood.vein.notes');
   const [appliedTemplateMsg, setAppliedTemplateMsg] = useState<string | null>(null);
 
+  // AI Coding Agent Skill (anomalyco/blood skills/blood/SKILL.md + skills/vein/SKILL.md) state
+  const [agentTarget, setAgentTarget] = useState<AgentSkillTarget>('opencode');
+  const [selectedSkillPreviewPath, setSelectedSkillPreviewPath] =
+    useState<string>('skills/vein/SKILL.md');
+  const [skillFeedback, setSkillFeedback] = useState<string | null>(null);
+  const [copiedPrompt, setCopiedPrompt] = useState<boolean>(false);
+
+  const previewSkillBundle = useMemo(
+    () =>
+      generateAgentSkillBundle(fileContents, report, {
+        target: agentTarget,
+        includeLiveCommands: true,
+      }),
+    [fileContents, report, agentTarget],
+  );
+  const skillDoctor = useMemo(
+    () => auditAgentSkillReadiness(fileContents, report),
+    [fileContents, report],
+  );
+
   const [terminalLines, setTerminalLines] = useState<string[]>([
-    'Vein CLI v0.2.0 (Blood Toolchain · Packaging/Updater · ACL Schemas · Signer · Templates 준비 완료)',
-    '사용 가능한 명령: blood check, blood test, vein package, vein permissions, vein bindings, vein signer generate, vein init <template>, vein audit, vein migrate, vein add, vein build, clear',
+    'Vein CLI v0.2.0 (Blood Toolchain · Agent Skills · Packaging/Updater · ACL Schemas · Signer 준비 완료)',
+    '사용 가능한 명령: blood check, blood test, vein skill <sync|doctor|install>, vein package, vein permissions, vein bindings, vein signer generate, vein init <template>, vein audit, vein migrate, vein add, vein build, clear',
   ]);
   const [cmdInput, setCmdInput] = useState('');
   const terminalRef = useRef<HTMLDivElement | null>(null);
@@ -268,6 +297,57 @@ export function CliTestView({
     anchor.click();
     anchor.remove();
     window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleSyncAgentSkill = (overrideTarget?: AgentSkillTarget) => {
+    const targetToUse = overrideTarget ?? agentTarget;
+    if (overrideTarget) setAgentTarget(overrideTarget);
+    const { nextFiles, bundle } = applyAgentSkillToWorkspace(fileContents, report, {
+      target: targetToUse,
+      includeLiveCommands: true,
+    });
+    onApplyScaffoldFiles(nextFiles);
+    const descriptor =
+      AGENT_SKILL_TARGETS.find((t) => t.id === targetToUse) ?? AGENT_SKILL_TARGETS[0];
+    setSelectedSkillPreviewPath(descriptor.primaryPath);
+    setSkillFeedback(
+      `${descriptor.label} 스킬(${descriptor.primaryPath}, ${descriptor.secondaryPath})과 활성 @command ${bundle.syncedCommandCount}개 명세를 워크스페이스에 동기화했습니다.`,
+    );
+    appendLogs(bundle.logs);
+  };
+
+  const handleRunSkillDoctor = () => {
+    const doc = auditAgentSkillReadiness(fileContents, report);
+    appendLogs([
+      '$ vein skill doctor',
+      ...doc.checks.map(
+        (c) => `  ${c.passed ? 'PASS' : 'WARN'} [${c.id}] ${c.title} — ${c.detail}`,
+      ),
+      `결과: ${doc.passCount}/${doc.totalCount} 에이전트 스킬 검증 항목 통과 (SKILL.md ${doc.skillLineCount}줄)`,
+    ]);
+  };
+
+  const handleDownloadSkillZip = () => {
+    const bytes = buildZipArchive(previewSkillBundle.generatedFiles);
+    const blob = new Blob([bytes.buffer as ArrayBuffer], { type: 'application/zip' });
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement('a');
+    anchor.href = url;
+    anchor.download = `vein-agent-skill-${agentTarget}.zip`;
+    document.body.appendChild(anchor);
+    anchor.click();
+    anchor.remove();
+    window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  };
+
+  const handleCopyOnboardingPrompt = async () => {
+    try {
+      await navigator.clipboard.writeText(previewSkillBundle.onboardingPrompt);
+      setCopiedPrompt(true);
+      window.setTimeout(() => setCopiedPrompt(false), 1800);
+    } catch {
+      // Clipboard API restricted in some iframe contexts
+    }
   };
 
   const handleRunScaffold = (
@@ -411,6 +491,21 @@ export function CliTestView({
       handleApplyAclSchemas();
       return;
     }
+    if (raw.startsWith('vein skill')) {
+      setPanelMode('skill');
+      const tokens = raw.split(/\s+/);
+      const sub = tokens[2] ?? 'sync';
+      const targetArg = (tokens[3] as AgentSkillTarget | undefined) ?? agentTarget;
+      const validTarget = AGENT_SKILL_TARGETS.some((t) => t.id === targetArg)
+        ? targetArg
+        : agentTarget;
+      if (sub === 'doctor') {
+        handleRunSkillDoctor();
+      } else {
+        handleSyncAgentSkill(validTarget);
+      }
+      return;
+    }
     if (raw === 'vein info' || raw === 'info') {
       appendLogs([
         `$ ${raw}`,
@@ -421,7 +516,7 @@ export function CliTestView({
     }
     appendLogs([
       `$ ${raw}`,
-      '알 수 없는 명령입니다. blood check, blood test, vein package, vein permissions, vein bindings, vein signer generate, vein init, vein audit, vein add, vein build, clear 중 하나를 입력하세요.',
+      '알 수 없는 명령입니다. blood check, blood test, vein skill <sync|doctor|install>, vein package, vein permissions, vein bindings, vein signer generate, vein init, vein audit, vein add, vein build, clear 중 하나를 입력하세요.',
     ]);
   };
 
@@ -565,6 +660,18 @@ export function CliTestView({
             >
               <Layers className="w-3.5 h-3.5" aria-hidden="true" />
               <span>스타터 템플릿</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setPanelMode('skill')}
+              className={`flex-1 inline-flex items-center justify-center gap-1.5 px-2.5 py-2 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                panelMode === 'skill'
+                  ? 'bg-slate-900 text-white'
+                  : 'text-slate-600 hover:text-slate-900 hover:bg-slate-50'
+              }`}
+            >
+              <BookOpen className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>에이전트 스킬</span>
             </button>
           </div>
 
@@ -1281,6 +1388,195 @@ export function CliTestView({
                     </div>
                   </div>
                 ))}
+              </div>
+            </section>
+          )}
+
+          {panelMode === 'skill' && (
+            <section className="bg-white border border-slate-200 rounded-xl p-4 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-semibold text-slate-900">
+                    AI 코딩 에이전트 스킬 패키지 (anomalyco/blood 연동 · vein skill)
+                  </h2>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    원본 <span className="font-mono text-slate-700">anomalyco/blood</span>의{' '}
+                    <span className="font-mono text-slate-700">skills/blood/SKILL.md</span>와 짝을 이루는 Vein 프레임워크 스킬 및 현재 워크스페이스{' '}
+                    <span className="font-mono text-slate-700">@command</span> 스냅샷을 동기화합니다.
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleRunSkillDoctor}
+                    className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    스킬 진단
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleDownloadSkillZip}
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-100 hover:bg-slate-200 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Download className="w-3 h-3" aria-hidden="true" />
+                    <span>스킬 ZIP</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSyncAgentSkill()}
+                    className="px-3 py-1.5 text-xs font-semibold text-white bg-red-700 hover:bg-red-800 rounded-md whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    워크스페이스 스킬 동기화
+                  </button>
+                </div>
+              </div>
+
+              {/* Target Agent Selector */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {AGENT_SKILL_TARGETS.map((item) => {
+                  const active = agentTarget === item.id;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        setAgentTarget(item.id);
+                        setSelectedSkillPreviewPath(item.primaryPath);
+                      }}
+                      className={`text-left p-3 rounded-lg border transition-colors cursor-pointer ${
+                        active
+                          ? 'border-red-700 bg-red-50/50'
+                          : 'border-slate-200 bg-slate-50/60 hover:bg-slate-50'
+                      }`}
+                    >
+                      <div className="text-xs font-semibold text-slate-900">{item.label}</div>
+                      <div className="mt-0.5 text-[11px] text-slate-600">{item.subtitle}</div>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Ready-to-paste Agent Onboarding Prompt */}
+              <div className="p-3 bg-slate-50 border border-slate-200 rounded-lg space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-slate-800">
+                    에이전트 온보딩 프롬프트 (Blood 언어 스킬 + Vein 프레임워크 스킬 동시 로드)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={handleCopyOnboardingPrompt}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-slate-700 bg-white border border-slate-200 hover:bg-slate-100 rounded whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Copy className="w-3 h-3" aria-hidden="true" />
+                    <span>{copiedPrompt ? '복사됨' : '프롬프트 복사'}</span>
+                  </button>
+                </div>
+                <p className="text-xs font-mono text-slate-800 break-words leading-relaxed">
+                  {previewSkillBundle.onboardingPrompt}
+                </p>
+                <pre className="p-2.5 bg-slate-900 text-slate-100 rounded text-[11px] font-mono overflow-x-auto leading-relaxed">
+                  {previewSkillBundle.installShellSnippet}
+                </pre>
+              </div>
+
+              {skillFeedback && (
+                <div className="px-3 py-2 bg-emerald-50 border border-emerald-200 rounded-lg text-xs text-emerald-900 flex flex-wrap items-center justify-between gap-2">
+                  <span>{skillFeedback}</span>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onOpenWorkspaceFile(
+                        fileContents[selectedSkillPreviewPath]
+                          ? selectedSkillPreviewPath
+                          : 'skills/vein/SKILL.md',
+                      )
+                    }
+                    className="font-semibold underline whitespace-nowrap cursor-pointer"
+                  >
+                    워크스페이스에서 열기
+                  </button>
+                </div>
+              )}
+
+              {/* Skill Doctor Checks */}
+              <div className="border border-slate-200 rounded-lg divide-y divide-slate-100">
+                <div className="px-3 py-2 bg-slate-50 flex items-center justify-between text-xs">
+                  <span className="font-semibold text-slate-800">
+                    에이전트 스킬 품질 진단 (anomalyco/blood 규격)
+                  </span>
+                  <span className="font-mono tabular-nums text-slate-600">
+                    통과 {skillDoctor.passCount} / {skillDoctor.totalCount} · {skillDoctor.skillLineCount}줄
+                  </span>
+                </div>
+                {skillDoctor.checks.map((chk) => (
+                  <div
+                    key={chk.id}
+                    className="px-3 py-2 flex items-start justify-between gap-3 text-xs"
+                  >
+                    <div className="flex items-start gap-2 min-w-0">
+                      {chk.passed ? (
+                        <CheckCircle2
+                          className="w-3.5 h-3.5 text-emerald-700 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      ) : (
+                        <ShieldCheck
+                          className="w-3.5 h-3.5 text-amber-600 shrink-0 mt-0.5"
+                          aria-hidden="true"
+                        />
+                      )}
+                      <div className="min-w-0">
+                        <div className="font-medium text-slate-900">{chk.title}</div>
+                        <div className="text-[11px] text-slate-500">{chk.detail}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => onOpenWorkspaceFile(chk.filePath)}
+                      className="text-[11px] font-mono text-slate-600 hover:text-red-700 underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      {chk.filePath}
+                    </button>
+                  </div>
+                ))}
+              </div>
+
+              {/* Generated Skill File Preview */}
+              <div className="border border-slate-200 rounded-lg overflow-hidden">
+                <div className="px-3 py-2 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-2">
+                  <label htmlFor="skill-preview-select" className="sr-only">
+                    미리볼 스킬 파일 선택
+                  </label>
+                  <select
+                    id="skill-preview-select"
+                    value={
+                      previewSkillBundle.generatedFiles[selectedSkillPreviewPath]
+                        ? selectedSkillPreviewPath
+                        : 'skills/vein/SKILL.md'
+                    }
+                    onChange={(e) => setSelectedSkillPreviewPath(e.target.value)}
+                    className="px-2.5 py-1 text-xs font-mono text-slate-900 bg-white border border-slate-200 rounded"
+                  >
+                    {Object.keys(previewSkillBundle.generatedFiles).map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  {fileContents[selectedSkillPreviewPath] && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenWorkspaceFile(selectedSkillPreviewPath)}
+                      className="text-xs font-medium text-red-700 hover:underline whitespace-nowrap shrink-0 cursor-pointer"
+                    >
+                      워크스페이스 편집기에서 열기
+                    </button>
+                  )}
+                </div>
+                <pre className="p-3 max-h-60 overflow-auto text-[11px] font-mono text-slate-800 bg-white leading-relaxed whitespace-pre-wrap">
+                  {previewSkillBundle.generatedFiles[selectedSkillPreviewPath] ??
+                    previewSkillBundle.generatedFiles['skills/vein/SKILL.md']}
+                </pre>
               </div>
             </section>
           )}
